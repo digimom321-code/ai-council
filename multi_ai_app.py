@@ -4190,7 +4190,7 @@ footer{margin-top:60px;font-size:11.5px;color:var(--sub);
       <b style="font-size:12px">종류</b>
       <button class="kb" data-k="research" type="button" title="합의부 Research — 환각 없이 찾기(출처 달기 · 막힘 릴레이 · 미확인 구획)">Research</button>
       <button class="kb" data-k="decision" type="button" title="합의부 Decision — 결정문(선택지 표 · 권고 · 반대 의견 · 사람 결정 필요 · 되돌리는 법 · 다수결 금지)">Decision</button>
-      <button class="kb" data-k="engineers" type="button" title="합의부 for Engineers — 격리 사본에서 고치기·짓기 · 기계 검증 · 익명 코드 리뷰 → 최적안 패치(원 저장소 쓰기 0)">Engineers</button>
+      <button class="kb" data-k="engineers" type="button" title="합의부 Engineers — 격리 사본에서 고치기·짓기 · 기계 검증 · 익명 코드 리뷰 → 최적안 패치(원 저장소 쓰기 0)">Engineers</button>
       <button class="kb" data-k="design" type="button" title="합의부 Design — 시안 공모(출품 · 익명 전시 · 같은 크기 캡처 · 심사 · 결선) → 갤러리">Design</button>
       <button class="kb" data-k="legal" type="button" title="합의부 Legal — 모의재판(양쪽 대리인 · 재판부 3인 · 서면 공방 · 검증대장 · 판결 · 항소심 · 반복 분포 — 실제 승소 가능성 아님) · 실제 사건은 가명화(기본 켬)">Legal</button>
       <button class="kb sel" data-k="" type="button" title="지금 동작 그대로 — 모드·수준·좌석을 직접 고른다">직접 설정</button>

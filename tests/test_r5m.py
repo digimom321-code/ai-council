@@ -451,7 +451,7 @@ check("⑤ kinds --suggest — 코드 고치기 → engineers · 아이콘 시�
 props = MC.TOOLS[0]["inputSchema"]["properties"]
 check("⑤ MCP council_ask 칸 — target·bundle_paths·verify_cmd·pack·verify_expect·design_form·entries·assumed · 설명에 engineers·design 됨",
       all(k in props for k in ("target", "bundle_paths", "verify_cmd", "pack", "verify_expect", "design_form", "entries", "assumed"))
-      and "준비 중(engineers" not in MC.TOOLS[0]["description"] and "합의부 for Engineers" in MC.TOOLS[0]["description"])
+      and "준비 중(engineers" not in MC.TOOLS[0]["description"] and "합의부 Engineers" in MC.TOOLS[0]["description"])
 check("⑤ 기존 MCP 칸 이름·뜻 그대로(question·mode·kind·files·folder·engines·level·features)",
       all(k in props for k in ("question", "mode", "kind", "kind_reason", "files", "folder", "engines", "seat_cfg", "level", "limits", "features")))
 cli = subprocess.run([sys.executable, "-X", "utf8", os.path.join(ROOT, "council.py"), "kinds", "--suggest", "이 함수 버그 고쳐줘 .py"],

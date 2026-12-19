@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""council_eng.py — AI 합의부 회차 5M: 합의부 for Engineers · 합의부 Design 전용 작업 스레드.
+"""council_eng.py — AI 합의부 회차 5M: 합의부 Engineers · 합의부 Design 전용 작업 스레드.
 
 한 모듈 = 한 기능(설계 원칙 3): 좌석 호출은 council_modes.seat_call(옛 함수 — 계정 자동 전환·상한·기록 그대로)을 거치고,
 마감은 앱의 _finish(answers 내부기록 · run 폴더 · 결과 머리 · 색인)를 거친다. kind 가 engineers·design 이 아니면

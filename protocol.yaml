@@ -293,7 +293,7 @@ r5m:                      # 회차 5M(2026-12-11 — 보고 _state/ROUND5M_20261
   concl_cut:              # STEP 3-2 — 결과 머리 결론 줄: 쓰인 차례대로 문장 끝·줄 끝에서만 자르고 넘치면 「…(전문 보기)」 · 종류 질의만(kind 없으면 옛 꼴)
     enabled:
       default: true
-  eng:                    # STEP 1 — 합의부 for Engineers
+  eng:                    # STEP 1 — 합의부 Engineers
     copy_root: ""         # 격리 자리(비우면 <local_home>/council_eng · ★Drive 밖만 — Drive 안이면 거절)
     keep_max: 40          # 보관 폴더(_keep) 상한 — 넘으면 경고만(삭제 0 · 사람이 정리)
     verify_timeout: 300   # 검증 명령 시간 상한(초)

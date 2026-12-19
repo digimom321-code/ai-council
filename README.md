@@ -2,29 +2,43 @@
 
 질문 하나를 **Claude · ChatGPT(Codex) · Gemini(Antigravity) · Perplexity** 에 동시에 보내고, 좌석별 답을 맞대어
 검증대장 → 반박 → 종합보고서까지 한 번에 만드는 데스크톱 웹앱입니다. 법률 리서치용으로 시작해 판례 사건번호를
-법제처 공식 자료로 대조하는 기능이 들어 있고, 지금은 사실 확인(Research) · 의사결정(Decision) · 코드(Engineers) ·
-디자인(Design) · 모의재판(Legal) 다섯 종류의 합의부를 고를 수 있습니다.
+법제처 공식 자료로 대조하는 기능이 들어 있고, 용도에 따라 **다섯 가지 기능** — Research(리서치) · Decision(의사결정) · Engineers(코드·영상·3D) ·
+Design(디자인 공모) · Legal(모의재판) — 중 하나를 골라 부릅니다.
 
 > *English summary* — A local web app that asks four AI CLIs the same question in parallel, cross-checks their
 > answers (claims ledger → rebuttal → synthesis), verifies Korean case citations against official sources, and
 > returns one report. Runs on your own machine with your own CLI logins; can also run as a small server for your
-> other devices.
+> other devices. Five functions: **Research**, **Decision**, **Engineers**, **Design**, **Legal** (mock trial).
 
 - 좌석 답은 **단서**입니다. 확정은 원출처로 대조하십시오.
 - 각 엔진은 **사용자 본인의 CLI 로그인·구독**으로 돕니다. 각 서비스의 이용약관을 따르는 것은 사용자의 몫입니다.
 
-## 구조 — 하나의 저장소 = core + 선택 모듈
+## 기능 5가지 — 용도별 합의부
 
-| 층 | 파일 | 필요한 것 |
-|---|---|---|
-| **core** | `multi_ai_app.py`(앱·화면) · `council.py`(명령줄) · `council_modes.py`(규약 M1~M9) · `council_kinds.py`(종류 틀) · `council_models.py` · `council_scores.py` · `council_dates.py` · `council_iso.py` · `multiai_settings.py` · `protocol.yaml` · `kinds.yaml` · `seats.yaml` · `static/` | Python 3.10+ · `requirements.txt` · 엔진 CLI 중 쓰는 것 |
-| 선택: **MCP** | `mcp/council_mcp.py` — Claude Code 등에서 합의부를 도구로 부른다(파일 하나 · 표준 라이브러리만) | 없음 |
-| 선택: **Legal** | `council_legal.py` — 모의재판·서면 검토·가명화 | 없음 |
-| 선택: **Engineers · Design** | `council_eng.py` — 격리 작업 사본에서 좌석이 코드·그림을 출품하고 서로 심사 | 없음 |
-| 선택: **미디어** | `council_media.py` · `tools/` — 영상·PPT·3D·시뮬 출품, 산출물 기계 점검, 다른 기기로 작업 보내기 | `requirements-media.txt` · ffmpeg · Blender · LibreOffice · Node.js(선택) |
+화면 맨 위 종류 띠에서 고르거나, 명령줄·MCP 로 부를 때 `kind` 로 고릅니다. 종류를 주지 않으면 「직접 설정」(모드 M1~M9 를 직접 고름)으로 돕니다.
 
-선택 모듈은 그 종류(kind)를 부를 때만 쓰입니다. 미디어 도구가 없는 기기에서는 해당 출품만 「도구 없음」으로 안내하고
-나머지는 그대로 돕니다. 새 기능도 같은 꼴(`council_<이름>.py` + `kinds.yaml` 한 칸 + `protocol.yaml` 값 칸)로 붙입니다.
+| # | 기능 | `kind` | 하는 일 | 담당 파일 | 따로 깔 것 |
+|---|---|---|---|---|---|
+| 1 | **합의부 Research** | `research` | 환각 없이 찾기 — 좌석마다 출처를 달고, 막힌 항목은 다른 좌석이 다른 길로 찾아 준다 · 깊이 3단 | `council_modes.py` · `council_kinds.py` | 없음 |
+| 2 | **합의부 Decision** | `decision` | 결정 돕기 — 선택지별 장단·되돌림 비용·권고 → 검증 → 반박 → 결정문(사람 결정 필요 여부) · 다수결 금지 | `council_kinds.py` · `council_modes.py` | 없음 |
+| 3 | **합의부 Engineers** | `engineers` | 고치기·짓기 — 좌석마다 격리 사본에서 실제로 고치고, 기계가 검증 명령을 돌리고, 다른 회사 좌석이 이름 가린 패치를 리뷰 → 최적안 패치 · 영상·3D·시뮬도 | `council_eng.py` · (영상·3D·시뮬) `council_media.py` · `tools/` | (영상·3D·시뮬만) `requirements-media.txt` · ffmpeg · Blender |
+| 4 | **합의부 Design** | `design` | 디자인 공모 — 좌석마다 출품(SVG·HTML·영상·PPT) → 익명 전시 → 심사 → 결선 → 최우수작 | `council_eng.py` · (영상·PPT) `council_media.py` | (영상·PPT만) `requirements-media.txt` · ffmpeg · LibreOffice |
+| 5 | **합의부 Legal** | `legal` | 모의재판 — 좌석들이 양쪽 대리인과 재판부를 나눠 맡아 쟁점 정리 → 서면 공방 → 증명책임 → 판결(다수결 아님) → 항소심, 반복해 최선의 대응전략 · 서면 검토 · 가명화 | `council_legal.py` | 없음 |
+
+종류별 역할 지시문·좌석 편성·절차·결과 틀은 [`kinds.yaml`](kinds.yaml), 단계 켬/끔 같은 값은 [`protocol.yaml`](protocol.yaml) 에 있습니다.
+
+## 저장소 구성
+
+다섯 기능은 저장소 하나에 함께 들어 있습니다. 공통 바탕(core) 위에 기능별 파일이 붙고, 영상·PPT·3D 처럼 무거운 도구는
+그 기능을 쓸 때만 따로 깝니다. 도구가 없는 기기에서는 해당 출품만 「도구 없음」으로 안내하고 나머지는 그대로 돕니다.
+
+| 묶음 | 파일 |
+|---|---|
+| 공통 바탕(core) | `multi_ai_app.py`(앱·화면) · `council_modes.py`(규약 M1~M9 · 검증대장 · 종합) · `council_kinds.py`(종류 틀) · `council_models.py` · `council_scores.py` · `council_dates.py` · `council_iso.py` · `multiai_settings.py` · `protocol.yaml` · `kinds.yaml` · `seats.yaml` · `static/` |
+| 기능별 | Engineers·Design `council_eng.py` · Legal `council_legal.py` · 영상·PPT·3D 도구 `council_media.py`·`tools/` |
+| 부르는 길 | 화면(브라우저) · 명령줄 `council.py` · MCP `mcp/council_mcp.py` — 아래 「MCP」 절 |
+
+새 기능도 같은 꼴(`council_<이름>.py` + `kinds.yaml` 한 칸 + `protocol.yaml` 값 칸)로 붙입니다.
 
 ## 설치
 
@@ -91,6 +105,9 @@ python council.py result <id>
 값을 바꾸면 앱을 다시 켜지 않아도 다음 질의부터 반영됩니다.
 
 ## MCP (Claude Code 등)
+
+MCP 는 기능이 아니라 **부르는 길**입니다. 작업 중인 에이전트(Claude Code 등)가 합의부를 도구로 불러 쓰고,
+다섯 기능 중 무엇을 쓸지는 그 에이전트가 판단해 `kind` 와 고른 까닭(`kind_reason`)을 적어 부릅니다.
 
 ```powershell
 claude mcp add --scope user council -- python -X utf8 <저장소>/mcp/council_mcp.py

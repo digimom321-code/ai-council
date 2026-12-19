@@ -1,4 +1,5 @@
 # kinds.yaml — AI 합의부 종류 틀(회차 5L · 2026-12-11 · 보고 _state/ROUND5L_20261211.md)
+# 기능 5가지(용도별 합의부): research(Research) · decision(Decision) · engineers(Engineers) · design(Design) · legal(Legal)
 # 모드 M1~M9 의 뜻·기본값은 그대로 두고 그 위에 얹는다 — kind 를 주지 않으면 지금과 바이트 같은 동작.
 # kind 를 주면 이 파일의 기본값(모드 · 수준 · 좌석 · 기능)이 붙고 호출자 값이 이긴다(5J 품질 우선은 그 뒤에 그대로 붙는다).
 # 사용자 2026-12-11 03:41 「MCP 형태로 불러올때는 저 5가지 기능들중에서 작업중인 에이전트가 판단하여 어떤 기능을 가져다 쓸지 골라서 부르게끔」
