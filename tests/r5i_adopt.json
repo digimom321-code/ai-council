@@ -1,0 +1,13 @@
+{
+ "r5h_overrides": {
+  "round_cap": true,
+  "synth_cap": true
+ },
+ "features": {
+  "answer_fit": true,
+  "devil_skip_slow": false,
+  "claude_fullread": true,
+  "pplx_partial_role": true
+ },
+ "note": "회차 5I 채택 결과(보고 _state/ROUND5I_20261129.md [결정]) — r5h_overrides = 5H 결정을 잡음 폭 규칙으로 다시 본 STEP 6 · test_r5h·test_r5i 가 규약과 대조"
+}

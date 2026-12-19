@@ -1,0 +1,7 @@
+# 선택 모듈 「미디어」(Engineers media·3d·sim · Design video·pptx) — 쓰지 않으면 깔지 않아도 된다
+# 파이썬 밖 도구: ffmpeg/ffprobe · Blender(3d) · LibreOffice soffice(pptx 쪽 그림) · Node.js + Remotion(tools/install_node.md)
+python-pptx
+edge-tts
+faster-whisper
+playwright
+pymupdf

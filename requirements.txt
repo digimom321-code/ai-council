@@ -1,0 +1,4 @@
+# core — 앱·명령줄·MCP
+flask>=3.0
+pywinpty>=2.0; sys_platform == "win32"   # Gemini(agy) 헤드리스 출력 보정(Windows)
+pyyaml>=6.0                              # 선택 — 없으면 내장 파서로 protocol.yaml·kinds.yaml 을 읽는다

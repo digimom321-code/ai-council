@@ -1,0 +1,45 @@
+# ── 기기별 설정 (경로·서버 주소·기기 이름) — 견본은 settings.example.json ──
+settings.json
+config.json
+config_codex.toml
+agy_settings_mcp.json
+.mcp_resolved.json
+
+# ── 인증값 — 절대 커밋 금지 ────────────────────────────────────
+.env
+.env.*
+*.env
+*.pem
+*.key
+*credential*
+*secret*
+token*.json
+auth.json
+
+# ── 산출물 (질의 내용·답변 기록 — 개인 데이터) ──────────────────
+answers/
+uploads/
+workspaces/
+_runs/
+_state/
+
+# ── 개인 운영 기록 (이 저장소 소유자의 작업 문서 — 공개하지 않음) ──
+HANDOFF_*.md
+설치안내_1장.md
+docs/호출계약_v*.md
+docs/MCP_사용법.md
+docs/Decision_호출판단표.md
+tests/r5*_*.py
+_지난판*/
+
+# ── 기타 ────────────────────────────────────────────────────────
+*.bak
+*.bak_*
+*.tmp
+__pycache__/
+*.pyc
+.venv/
+venv/
+pwmenv/
+node_modules/
+ask_all.py

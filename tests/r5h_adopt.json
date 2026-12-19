@@ -1,0 +1,11 @@
+{
+ "features": {
+  "symbol_key": true,
+  "targeted": true,
+  "round_cap": false,
+  "synth_cap": false,
+  "m3_reason": true
+ },
+ "synth_effort": "",
+ "note": "회차 5H 채택 결과(보고 _state/ROUND5H_20261122.md [결정]) — test_r5h 가 규약과 대조"
+}

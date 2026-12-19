@@ -1,0 +1,24 @@
+# seats.yaml — AI 합의부 좌석 명부(회차 5C · B4 · 2026-11-18) — ★인증값 0 · 설정 폴더 이름만
+# 좌석마다 쓸 수 있는 계정·설정 폴더의 차례. 한도·로그인 만료·인증 오류로 좌석이 실패하면 앱이 지금 계정의 다음 계정으로
+#   한 번 다시 부르고 「⚠ 좌석 전환 — <좌석> <앞> → <뒤> · 이유 · 시각」을 남긴다(사용자 결정 D2 10-21 「자동 전환 + 경고」).
+#   다음 계정이 없으면 종전대로 실패 + 사유.
+# env = 계정을 가르는 환경 변수(엔진 CLI 하위 프로세스에만 넣는다) · 빈 값("") = 그 CLI 의 기본 폴더(환경 변수 없음).
+# 예: Claude = ~/.claude(A) · ~/.claude-b(B) · Codex = ~/.codex 하나 · Gemini(agy) = ~/.gemini 하나 · Perplexity(pwm) = 토큰 하나.
+#   계정이 하나뿐이면 accounts: [A] 로 두면 된다. 새 계정이 생기면 여기에 한 줄.
+claude:
+  env: CLAUDE_CONFIG_DIR
+  accounts: [A, B]
+  A: ""
+  B: "~/.claude-b"
+codex:
+  env: CODEX_HOME
+  accounts: [A]
+  A: ""
+gemini:
+  env: ""
+  accounts: [A]
+  A: ""
+pplx:
+  env: ""
+  accounts: [A]
+  A: ""

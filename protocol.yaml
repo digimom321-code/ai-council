@@ -1,0 +1,469 @@
+# protocol.yaml — AI 합의부 규약 M1~M9 (회차 5B · 2026-11-12)
+# 규약 형식: schema_version · roles · rounds · facts · end_states
+# 앱(multi_ai_app.py)·명령줄(council.py)이 이 파일을 읽는다. 값을 바꾸면 앱을 다시 띄울 필요 없이 다음 질의부터 반영된다.
+# 실제로 도는 모드(5B) = M1 · M2 · M3 · M9. M4~M8 은 정의·역할 지시문까지 — 실행은 M2 경로에 지시문을 넣어 돌린다(meta 「전용 후처리 5C」).
+# 좌석 규칙: all = 고른 좌석 전부 · exclude_author_2 = 검수 대상 작성 회사의 좌석을 빼고 2좌석(seat_order 순).
+schema_version: 1
+protocol_version: 1.0
+companies:
+  claude: anthropic
+  codex: openai
+  gemini: google
+  pplx: perplexity
+seat_order:
+  anthropic: [codex, gemini]
+  openai: [claude, gemini]
+  google: [claude, codex]
+  perplexity: [codex, gemini]
+  unknown: [codex, gemini]
+facts:
+  majority_vote: false
+end_states: [process_exited, outputs_ready, review_done, accepted]
+end_states_used_5b: [process_exited, outputs_ready]
+limits:
+  seat_calls: 20
+  items: 300
+report:
+  auto_skip: true
+# 회차 5D(2026-11-18) — 답 품질·속도 기능 켬·끔(모드별). 전후 블라인드 비교로 채택한 것만 켠다 — 끈 기능도 코드·설정은 남긴다.
+#   호출자는 /api/ask 「features」 {기능: true/false} 로 이번 질의만 덮을 수 있다. M1·자동 생략 대상의 반박은 이 표와 무관하게 늘 끔.
+#   판정(11-18 · 기준선 4건 전·후 · Codex gpt-6.2-sol·Claude Fable 블라인드 채점 — 보고 _state/ROUND5D_20261118.md):
+#     반박·근거표·지시문 = M2·M3 켬(두 채점자 평균 M2 3.67→3.87·3.67→4.20 · M3 3.0→3.4·3.2→3.6 · 이견 처리 8/8 상승 · M2 소요 합 +19.7%)
+#     첨부 캐시 = 끔(준비 시간 2~17ms — 소요 20% 단축 아님) · 늦은 좌석 상한 = 끔(걸린 2쌍에서 근거 좌석이 빠져 근거 제시 점수 하락)
+#     비교하지 않은 모드(M4~M9)는 끔.
+r5d:
+  rebut:                  # 교차 반박 1바퀴(Q1) — M2 계열은 검증대장과 나란히
+    enabled:
+      M2: true
+      M3: true
+    answer_cap: 3000      # 다른 좌석 답을 이만큼(자)까지 보여 준다(자기 답은 2배)
+    out_cap: 1500         # 반박 답 상한(자 · 지시문으로)
+    timeout: 600          # 반박 1회 시간 상한(초)
+  evidence:               # 종합보고서 주장별 근거 대조표 + 「⚠ 근거 미확인 n건」(Q2)
+    enabled:
+      M2: true
+    max_rows: 15
+  guide:                  # 좌석·종합 지시문 공통 4줄(Q3) — ★5E STEP 3 단독 측정: M2 끔(채점자 엇갈림 · 평균 하락 — 규칙 ㉢㉣ WARN) · M3 켬(두 채점자 위)
+    enabled:
+      M2: false
+      M3: true
+  attach_cache:           # 첨부 발췌 재사용(SHA-256 · <볼트>/_state/council/cache/)(Q4-1) — M1·M2 첨부 길만
+    enabled:
+      M1: false
+      M2: false
+  late_cap:               # 늦은 좌석 상한 — 나머지 좌석이 다 끝난 뒤 기다리는 시간(초)(Q4-2)
+    enabled:
+      M2: false
+      M3: false
+    sec:                  # 시작값 = 지난 run 30건의 「맨 늦은 좌석 − 둘째」 분포(M2 13건 중 12건 ≤ 84초 · M3 33~105초) — 11-18 실측에선 Fable 리서치 좌석 226초·Gemini 464초가 걸렸다
+      M2: 120
+      M3: 150
+    deep_factor: 2        # 심층 조사(Codex deep · Perplexity research)를 켠 좌석은 이 배수
+r5e:                      # 회차 5E(2026-11-19 판정 — 보고 _state/ROUND5E_20261118.md) · 호출자는 features 값 칸으로 이번 질의만 덮는다
+  rebut_start:            # M2 계열 교차 반박 시작 — parallel(검증대장과 나란히) · after_verify(검증대장 끝난 뒤)
+    value:
+      M2: parallel        # STEP 2: 점수는 after_verify 4/4 위 · 총 소요는 parallel 이 짧음(570.7 vs 680.6 · 400.6 vs 590.8초) — 규칙(점수 같거나 높고 + 짧은 쪽)을 둘 다 못 채워 유지(WARN)
+  # report_effort: 종합 단계 노력(value.<모드>) — 칸 없음 = config report.effort(high) · STEP 4: xhigh 두 채점자 위지만 종합 소요 +128초(상한 60초) → high 유지
+  evidence_split:         # 결론 머리 「⚠ 기계 확인 실패 m」(먼저)·「ⓘ 기계 확인 안 됨 n」 · 전부 대조 경로 없음이면 대조표 1줄
+    enabled:
+      default: true
+  url_check:              # 근거 칸 URL — HEAD 1회(405·501 이면 GET) 열리는지만 · 본문 판단 0 · 「열림」≠ 주장 확인
+    enabled:
+      default: true
+    timeout: 8            # 요청 1회(초)
+    budget: 60            # 질의 1건 전체(초)
+    max_urls: 20
+    workers: 4
+    robots: true          # robots.txt Disallow 면 열지 않음(못 읽으면 허용 — 표준 관행)
+    blocked_hosts: lawprofessors.or.kr    # 봇 확인·robots 차단 사이트(쉼표로 여럿) — 열지 않고 「확인 안 함 — 차단」
+r5f:                      # 회차 5F(2026-11-22 — 보고 _state/ROUND5F_20261122.md) · 호출자는 features {early_start, verify_light, attach_check: 참/거짓} 로 이번 질의만 덮는다
+  level:                  # 검토 3단계 — review(검토) · deep(심화 검토) · intensive(심층 검토) · ★수준을 주지 않으면 이 값(지금 동작 = deep · D-L1 사용자 결정 전)
+    default: deep
+  early_start:            # 1-1·1-4 단계 겹치기 — 좌석 n-1 이 끝나면 검증대장·반박 시작 · 늦은 좌석은 오는 대로 반박·보충 검증·종합에 합류(근거 좌석을 빼지 않음)
+    enabled:
+      default: true
+    min_seats: 3          # 좌석이 이보다 적으면 하지 않음
+    join_cap: 180         # 검증대장 뒤 늦은 좌석을 더 기다리는 상한(초) — 넘으면 5D 꼴 「⏱ 늦어 제외」(답은 run 폴더 seat_<좌석>_late.md)
+  verify_light:           # 1-2 검증대장 가볍게 — 기계 검증(사건번호·조문·DOI·URL) 먼저 · 언어모델은 기계로 못 본 주장·단독 주장 먼저
+    enabled:
+      default: true
+    cap: 14000            # 검증대장 입력 상한(자) — 좌석 답 전문 대신 앞부분 + 검증 대상 문장
+    head: 1200            # 좌석 답 앞부분(자)
+    line_cap: 300         # 검증 대상 문장 1줄 상한(자)
+    lines_max: 60         # 검증 대상 문장 수 상한
+    tool_cap: 25          # 도구 호출 상한(지시문)
+    sec: 420              # 시간 상한(초) — 넘으면 그때까지 결과 + 「⚠ 검증 일부」
+    disallow: Agent,Task  # 검증대장에서 막는 도구(쉼표) — 0-4 실측 서브에이전트 94회/36세션
+  attach_check:           # 1-5 첨부 대조 — 「확보·보유」 단정 ↔ 첨부의 「미확보·대기·원문 없음」 표지 → 결론 머리 「⚠ 첨부와 어긋남 n건」
+    enabled:
+      default: true
+  review:                 # 2-1 검토 — 좌석 답 → 기계 검증 → 간결 종합(검증대장·반박 없음)
+    seat_sec: 600         # 좌석 시간 상한(초)
+    answer_cap: 4000      # 종합 입력 좌석 답 상한(자)
+    report_effort: high
+  intensive:              # 2-3 심층 검토 — 쟁점(사회자) → 검증대장(쟁점별 · 기계 먼저) → 토의 바퀴(수렴 검사 · 반대 논증 돌림) → 재판부식 종합
+    rounds_max: 3         # 토의 바퀴 상한
+    issues_max: 8         # 쟁점 수 상한
+    out_cap: 1500         # 토의 답 상한(자 · 지시문으로)
+    summary_cap: 3000     # 이전 바퀴 요약 상한(자)
+    answer_cap: 3500      # 사회자·종합 입력 좌석 답 상한(자)
+    seat_calls: 24        # 심층 검토 좌석 호출 상한(답 + 토의 · 질의 limits.seat_calls 와 작은 쪽)
+    sec: 2400             # 토의 시간 상한(초) — 넘으면 그때까지 토의로 종합 + 「⚠ 상한 도달」
+    report_effort: xhigh  # 재판부식 종합(5E STEP 4 — 점수 위·느림 → 심층에만)
+    moderator_effort: high
+r5g:                      # 회차 5G(2026-11-22 — 보고 _state/ROUND5G_20261122.md) · 호출자는 features {converge, readable, m3_synth, unconfirmed_check, light_rule: 참/거짓} 로 이번 질의만 덮는다
+  converge:               # 1-1·1-2 심층 토의 수렴 = 쟁점별 결론(결론 칸 · 정해진 꼴)의 변화 · 결론이 갈린 채 그대로면 갈림 확정(종합에 남은 이견)
+    enabled:              # ★5G 채택 안 함 — 3기준선 모두 5F 심층보다 블라인드 점수 낮음 · 바퀴 수 3 그대로(토의 소요 −5%·−22%·+1%) · 호출자 features.converge 로만 켬
+      default: false
+    key_cap: 40           # 결론 칸 비교 길이(자)
+  readable:               # 2-1~2-3 심층 종합 — 본문 쟁점 id 금지(질문 번호·쟁점 이름) · 좌석별 견해 칸 · 칸당 두 문장(긴 설명은 표 아래)
+    enabled:
+      default: true
+    name_cap: 24          # 본문에 남은 쟁점 id 를 바꿀 쟁점 이름 길이(자)
+  m3_synth:               # 3-1 M3 심화 검토 — 교차 반박 뒤 짧은 검수 종합(기계 판정 > 근거 있는 지적 > 근거 없는 지적 · 다수결 금지)
+    enabled:
+      default: true
+    cap: 1500             # 검수 종합 상한(자 · 지시문으로)
+    effort: high
+    items_cap: 9000       # 지적 목록 입력 상한(자)
+    confirm_line: false   # 「확인 필요」 1줄(4-2)을 M3 종합(검수 종합·심층)에도 넣을지 — 5G H3B 두 채점자 모두 없는 판 위(M3 종합은 문서 본문을 받지 않는다)
+  unconfirmed_check:      # 4-1 미확인 값 단정 — 근거 대조표·검증대장이 확인 못 한 값을 확정 꼴로 쓰면 결론 머리 「⚠ 미확인 값 단정 n건」 + 표
+    enabled:
+      default: true
+  light_rule:             # 5-1 검증대장 가볍게 적용 규칙 — 기계 대조 대상(사건번호·조문·DOI · URL 제외)이 min_route 미만이면 종전 검증대장
+    enabled:
+      default: true
+    min_route: 2          # STEP 0 분포(M2 30건 · 사분위 0 / 2.5 / 5) — 0~1 = 규정 해석형 묶음
+r5h:                      # 회차 5H(2026-11-22 — 보고 _state/ROUND5H_20261122.md) · 호출자는 features {symbol_key, targeted, round_cap, synth_cap, m3_reason: 참/거짓 · synth_effort: 값} 로 이번 질의만 덮는다
+  symbol_key:             # 1-2 심층 토의 결론 칸 = 선택지 기호 하나(ⓐ·ⓑ·ⓒ·ⓓ · 「기타」) · 덧붙임은 「지금 입장」 칸 · 사회자가 쟁점마다 선택지 2~4개 · 5G converge 판정을 이 꼴로
+    enabled:              # ★5H 채택 — 켬(표적 one 과 함께) — 77373·8f87 두 채점자 평균 Codex 3.92 = 3.92 · Claude 4.00 > 3.83 · 토의 −23%·−4% · ★WARN 기준선 2 · 기준선별 엇갈림
+      default: true
+    attach_effort: medium # 옛 쟁점 목록(선택지 없음)에 선택지를 붙이는 Claude 1회의 노력
+    options_max: 4
+  targeted:               # 1-1 표적 토의 — 바퀴 2부터 결론(기호)이 같은 좌석 묶음은 한 좌석만(rep_rule active = 결론을 바꿨거나 「새」 근거 낸 좌석은 모두 · one = 묶음마다 하나) · 반대 논증 담당은 그대로
+    enabled:              # ★5H 채택 — 켬(rep_rule one) — 위와 같음 · active 는 3기준선 엇갈림
+      default: true
+    rep_rule: one         # ★5H 채택 — one(묶음마다 하나 · 77373·8f87 두 채점자 평균 같거나 위) · active 는 엇갈림 · 호출자 features.targeted_rule 로 이번 질의만
+  round_cap:              # 1-4 마지막 바퀴 앞에서 남은 쟁점이 small_left 이하면 그 바퀴를 돌리지 않고 갈림 확정으로 닫음(남은 이견으로 종합에)
+    enabled:              # ★5H 채택 — 끔 — 엇갈림(Codex 3.89 · Claude 4.05 vs 4.00) → ★5I STEP 6 — 켬(잡음 폭 규칙: Codex 두 씨앗 3.81 vs 3.97 · Claude 4.06 vs 4.00 = 두 채점자 「같음」 · 토의 −37~−158초)
+      default: true
+    small_left: 2
+  synth_cap:              # 2-2 심층 종합 「쟁점별 보충」 전체 글자 상한(지시문)
+    enabled:              # ★5H 채택 — 끔 — xhigh 위 엇갈림(Codex 4.05>3.89 · Claude 4.17<4.33) → ★5I STEP 6 — 켬(잡음 폭 규칙: Codex 두 씨앗 4.03 vs 3.89 · Claude 4.17 vs 4.33 = 두 채점자 「같음」 · 종합 −10~−111초 · 종합 노력 xhigh 그대로)
+      default: true
+    supp_cap: 1200
+  synth_effort:           # 2-1 ★5H 채택 — xhigh 유지 — high 가 두 채점자 아래(3.39/3.78 vs 3.89/4.33) · 차 200초 넘음
+    value:
+      default: ""
+  m3_reason:              # 3-1·3-2 M3 검수 종합 판정 표 — 판정·근거 종류를 정해진 낱말로 · 논리만인데 받아들이면 이유 필수 · 판단 묶음이면 결정마다 부작용·사람이 정할 것
+    enabled:              # ★5H 채택 — 켬 — 8f87 두 채점자 위(Codex 3.33>3.00 · Claude 4.17>3.17) · +52초
+      default: true
+    bundle_cap: 2500      # 판단 묶음일 때 검수 종합 상한(자 · 칸이 둘 늘어서)
+r5j:                      # 회차 5J(2026-11-29 — 보고 _state/ROUND5J_20261128.md) · 첨부 전문 전달 · 부분 전달 표시 · MCP·검토 품질 우선 기본값
+  attach:                 # STEP 1 — 사용자가 따로 줄이라고 하지 않는 한 첨부 원문 전체가 좌석에 간다(종전: 파일당 앞 2만 자 · M3 문서당 6만 자)
+    enabled:              # 끄면 종전 길(앞부분만)
+      default: true
+    inline_max:           # 이 글자 이하 첨부는 종전처럼 질문 안에 전문(바이트 같음) · 넘으면 좌석 길(seat_mode)
+      default: 20000
+      M3: 60000
+    stage_excerpt:        # 검증대장·종합 단계가 쓰는 질문 사본에 남기는 앞부분(자) — 단계 지시문 길이는 종전 그대로
+      default: 20000
+      M3: 60000
+    seat_mode:            # file = 전문 파일 경로(좌석이 끝까지 읽음 · Claude·agy 는 --add-dir) · inline = 질문 안 전문 · fit = 질문 안 전문을 Perplexity 상한이 문서마다 나눠 줄임
+      claude: file        # 0-3 실측: Claude = 표준입력 · Read 도구(research 프리셋) — 줄 2,000자 미만이면 끝까지 읽힘(report_ole.txt 최장 905자)
+      codex: file         # 0-3 실측: Codex = 질문도 파일 경유(_prompts) · 읽기 전용 sandbox 에서 셸로 읽음
+      gemini: file        # 0-3 실측: agy = 인자(3만 자 한도) · 넘으면 질문 파일 + --add-dir(5B-1) — 파일 읽기 길이 이미 있다
+      pplx: fit           # Perplexity = API 1회 · 입력 약 4만 자(5C 실측) — 나눠 보내도 한 번에 보는 양이 같아 분할 없음 → 상한 안 최대치 + 그 좌석에만 표시
+  quality_first:          # STEP 3(사용자 11-28 「MCP로 불러오는 경우나 review 등에 활용하는 것은 품질이 우선」) — 호출자가 준 값이 이긴다
+    enabled:
+      default: true
+    via: [MCP]            # 이 경로로 부른 모든 질의
+    modes: [M3, M7, M9]   # 이 모드는 경로 무관(화면 M1·M2 는 그대로 — 속도)
+    level: deep           # 수준 = 심화 이상(호출자가 심층을 고르면 심층)
+    rebut: true           # 교차 반박 켬(M1·M9 제외)
+    rebut_start: after_verify   # 반박 시작 = 검증대장 뒤(5E STEP 2 점수 4/4 위)
+    report_effort: xhigh  # 종합 노력(5E STEP 4 두 채점자 위) — 심화 종합·M3 검수 종합
+    synth_effort: xhigh   # 심층 재판부식 종합(5H 2-1 「high 는 질 하락」)
+    seat_effort_floor: high     # 좌석 노력 = 각 좌석 기본 중 높은 쪽(이보다 낮으면 올림)
+    seats: [claude, codex, gemini]
+r5i:                      # 회차 5I(2026-11-29 — 보고 _state/ROUND5I_20261129.md) · 심층 입력 좌석 답 줄임 · 토의 모델 · 반대 논증 늦은 좌석 · Claude 전 문서 읽기 · Perplexity 출처 몫 · 호출자는 features {answer_fit, devil_skip_slow, claude_fullread, pplx_partial_role} 로 이번 질의만 덮는다
+  answer_fit:             # STEP 3(0-5 실측 — 8f87 결정 12·13 「답 잘림」 = 심층 사회자·종합이 좌석 답 앞 3,500자만 받음 · 5J 첨부 절단과 무관) — 표(판단 묶음·지적 목록)면 상한을 넓히고 줄마다 고르게 줄임 · 못 담은 줄 = 「⚠ 잘림 — 결정 n」
+    enabled:
+      default: true
+    bundle_cap: 7000      # 표 답(줄 bundle_rows 이상)의 상한(자 · 좌석 1개) — 종전 intensive.answer_cap 3,500
+    bundle_rows: 6
+    head_share: 0.12      # 표 앞 머리글 몫
+    row_min: 160          # 줄마다 최소 글자
+  debate_model:           # STEP 2-1 — 토의 바퀴에서만 좌석별 {model, effort}(처음 답은 그대로 · 호출자 seat_cfg 가 이긴다) · ★빈 값 = 지금 값(0-4 실측: Gemini 빠른 후보 없음 — flash-high 가 1.7~2.2배 느림)
+    claude:
+      model: ""
+      effort: ""
+    codex:
+      model: ""
+      effort: ""
+    gemini:
+      model: ""
+      effort: ""
+    pplx:
+      model: ""
+      effort: ""
+  devil_skip_slow:        # STEP 2-2 — 반대 논증 담당 차례가 지난 바퀴 가장 늦은 좌석이면 다음 다른 회사 좌석에게(남은 좌석이 없으면 그대로 · 쉰 좌석은 마지막으로 답한 바퀴 시간)
+    enabled:              # ★5I 채택 — 끔 — Codex 두 씨앗 평균 −0.33(77373) · −0.25(8f87) > 잡음 폭 0.17 · 토의 소요 같음(270.7 vs 276.5초 — 마지막 바퀴만 62 → 16초)
+      default: false
+  claude_fullread:        # STEP 4 — Claude 좌석 지시문 강화(Read offset 을 늘려 마지막 줄까지 · 검색은 확인용 · 끝에 읽은 범위) · 실제 읽은 줄은 늘 기계로 잼(meta claude_read)
+    enabled:              # ★5I 채택 — 켬(파일 전문 좌석 = 큰 첨부에만 걸림) — 4-1 덮은 비율 9.6% → 100%(4,692/4,692줄 · 기계) · 세 표지 3/3 = ChatGPT·Gemini · 소요 94.7 → 83.1초
+      default: true
+    show: true            # 덮은 비율이 show_below(%) 미만이면 부분 전달 경고와 같은 자리에 「⚠ Claude 좌석 일부 읽음」
+    show_below: 95
+  pplx_partial_role:      # STEP 5 — Perplexity 가 첨부를 일부만 받으면 「출처·사실 찾기 전용」 지시문 · 종합 지시문 1줄(그 좌석 첨부 내용 주장 = 근거 부족)
+    enabled:              # ★5I 채택 — 켬 — M2 종합 두 씨앗 평균 Codex 4.33 vs 3.92(높음) · Claude 4.67 vs 4.75(같음 · 잡음 폭 0.29) · 출처 0 → 10(응답 9) · 소요 +10초
+      default: true
+    skip_modes: [M9]      # M9 사실 검수는 이미 출처 몫
+r5k:                      # 회차 5K(2026-12-11 — 보고 _state/ROUND5K_20261211.md) · 결과 머리 표준 · 읽기 화면 · 내보내기 · 12-07 요청서 5항 · 호출자는 features {result_head, synth_frame, issue_kind, pplx_ws_attach, verify_bundle, verify_cap_scale, work_copy, late_resynth: 참/거짓 · verify_case_url: 값} 로 이번 질의만 덮는다
+  result_head:            # STEP 1 — final.md·/api/result·MCP·내보내기 같은 머리(기계 조립 · 종합 글은 바꾸지 않고 앞에 붙임)
+    enabled:
+      default: true
+    concl_lines: 5
+    concl_chars: 700
+    seat_line: 90
+    decide_max: 6
+  synth_frame:            # STEP 1-2 — 종합 지시문에 절 순서만(1-3 측정으로 채택 판정 — 보고 §1)
+    enabled:
+      default: true
+  issue_kind:             # STEP 4-1 — issues 종류 칸 · 「이견 n」 = 좌석 간 이견만(새 run 부터)
+    enabled:
+      default: true
+  pplx_ws_attach:         # STEP 4-3 — 화면 업로드 첨부를 Perplexity 본문에(읽을 수 있는 글만 · 못 받은 첨부 = 지시문 + 5I 출처 몫)
+    enabled:
+      default: true
+  verify_bundle:          # STEP 4-4 ⓐ — 조문 원문을 법령마다 한 호출로(DRF lawService) 검증대장 입력에 · 「내용 대조」/「존재만」
+    enabled:
+      default: true
+    art_chars: 600
+    total_chars: 12000
+  verify_cap_scale:       # STEP 4-4 ⓑ — 법률 질의(사건번호·조문 대상 legal_min 이상)의 도구 상한 = 대상 × per_target(최소 r5f tool_cap · 최대 max) · 시간도 비례(sec_max)
+    enabled:
+      default: true
+    legal_min: 5
+    per_target: 0.5
+    max: 60
+    sec_max: 900
+  work_copy:              # STEP 3-2 — 좌석이 만든 작업 파일을 run 폴더 work/ 로 복사(원본 그대로)
+    enabled:
+      default: true
+    max_files: 60
+    max_bytes: 30000000
+  late_resynth:           # STEP 4-2 ⓑ① — 늦게 온 PASS 답 자동 재종합(좌석 호출 0) · ★기본 끔(보고 §4 측정 뒤 결정) · 화면 단추·MCP council_resynth 는 늘 됨
+    enabled:
+      default: false
+  late:                   # STEP 4-2 ⓐ — 품질 우선 호출(MCP·M3·M7·M9)·심층의 늦은 좌석 대기 상한(초 · 종전 r5f.early_start.join_cap 180)
+    join_cap_quality: 600
+  verify_case_url:        # STEP 4-5 — V41 사건 식별값 URL 외부 조회 · model = 지금 동작(검증 좌석 판단 · 규칙 없음) · allow · block — ★기본값 바꾸지 않음
+    value: model
+r5l:                      # 회차 5L(2026-12-11 — 보고 _state/ROUND5L_20261211.md) · 종류 틀(kinds.yaml) 위의 값 칸 · 호출자는 features {relay, precedent, peer_review, kind_frame, decision_check: 참/거짓} 로 이번 질의만 덮는다 · 종류 기본값(kinds.yaml features)이 그다음 · kind 없으면 이 블록은 무관(바이트 같은 동작)
+  relay:                  # STEP 2-3 — Research 막힘 릴레이(좌석 「못 찾음」 → 다른 좌석 구조 요청) · 규약 기본 끔 · Research 종류 기본값이 켬(kinds.yaml — 2-6 측정으로 판정)
+    enabled:
+      default: false
+    rounds:               # 수준별 바퀴 — 빠름 0 · 심화 1 · 심층 2(2바퀴째에 기계 수단 — 서고 대장·Zotero 색인 단서)
+      review: 0
+      deep: 1
+      intensive: 2
+    max_items: 8
+    timeout: 600
+    machine: true
+  precedent:              # STEP 3-4 — 선례집 <볼트>/_state/council/precedents.jsonl(덧붙이기만) · Decision 종류 기본값이 켬
+    enabled:
+      default: false
+    thr: 0.25
+    k: 3
+  peer_review:            # STEP 4 — 익명 상호 평가(「틀렸거나 근거가 약한 주장」) · ★기본 끔 · 켜도 Research 심층 · Decision 정식(심화·심층)에만 · 5M 6쌍(채점 2) — Codex 4.00→3.42 · Claude 4.25→4.33 · 소요 374→505초 → 끔 유지
+    enabled:
+      default: false
+  kind_frame:             # STEP 2-5·3-2 — 종류 결과 틀(Research 결론→근거→미확인→찾기 원장 · Decision 결정문)을 5K 보고서 틀 대신
+    enabled:
+      default: true
+  decision_check:         # STEP 3-2 — 좌석 권고가 갈리면 「사람 결정 필요 = 예」(다수결 금지 · 기계)
+    enabled:
+      default: true
+r5m:                      # 회차 5M(2026-12-11 — 보고 _state/ROUND5M_20261211.md) · Engineers·Design(council_eng.py) · 5L 후속 · 호출자는 features {relay_after_late, merge, review, final_round: 참/거짓} 로 이번 질의만 덮는다 · kind 없으면 무관(바이트 같은 동작)
+  relay_after_late:       # STEP 3-1 — 막힘 릴레이를 늦은 좌석 합류 뒤(late_join_finish 뒤 · 종합 전)로 · 늦은 좌석이 없으면 그 자리에서(지금 그대로) · 켬 = 릴레이를 켰을 때의 자리만 정한다(릴레이 자체는 r5l.relay · 5M 측정 12쌍으로 끔 유지 — 보고서 [결정]) · 실호출 3e4b8bcf6c 에서 늦은 Claude 합류 뒤 작동 확인
+    enabled:
+      default: true
+  early_grace_sec: 2      # STEP 3-3 — 「먼저 시작」(r5f early_start)은 마지막으로 끝난 좌석 뒤 이 초가 지나야(0 = 끔 = 5F 그대로) · 부하 중 회귀 흔들림 원인(스레드 1~2초 늦음 → 늦은 좌석 길) 막음
+  concl_cut:              # STEP 3-2 — 결과 머리 결론 줄: 쓰인 차례대로 문장 끝·줄 끝에서만 자르고 넘치면 「…(전문 보기)」 · 종류 질의만(kind 없으면 옛 꼴)
+    enabled:
+      default: true
+  eng:                    # STEP 1 — 합의부 for Engineers
+    copy_root: ""         # 격리 자리(비우면 <local_home>/council_eng · ★Drive 밖만 — Drive 안이면 거절)
+    keep_max: 40          # 보관 폴더(_keep) 상한 — 넘으면 경고만(삭제 0 · 사람이 정리)
+    verify_timeout: 300   # 검증 명령 시간 상한(초)
+    copy_max_mb: 300
+    seats_by_depth:       # 빠름 2(구현 1 + Perplexity) · 심화 4 · 심층 4 — Perplexity 는 빼지 않는다
+      review: 2
+      deep: 4
+      intensive: 4
+    review:               # 익명 코드 리뷰(다른 회사 좌석 · 결함 목록) — 빠름은 끔
+      enabled:
+        default: true
+        review: false
+    merge:                # 합친 패치(1·2위 → Claude 가 합침 → 다시 검증) — 심층만 켬
+      enabled:
+        default: false
+        intensive: true
+  design:                 # STEP 2 — 합의부 Design
+    entries_per_seat: 2
+    entries_max: 3
+    size: 512             # 같은 크기 캡처(px) — HTML 은 1080 으로 찍어 줄임
+    small: 32             # SVG 작은 크기 확인(px)
+    judges: [claude, codex, gemini]     # 그림을 볼 수 있는 좌석만(5M 0-4 실측) — Perplexity 는 출품만
+    final_round:          # 상위 2점 결선(심사평 반영 고침 1회) — 기본값은 2-4 측정으로(보고서 [결정])
+      enabled:
+        default: true
+r5p:                      # 회차 5P(2026-12-16 — 보고 _state/ROUND5P_20261216.md) · 모델 목록 출처 · 서기·종합 날짜 표 · 성적표 시험 run 제외 · 호출자는 features {date_table, gemini_pin: 참/거짓} 로 이번 질의만 덮는다 · kind 없으면 날짜 표 끔(바이트 같은 동작)
+  models:                 # STEP 1 — 좌석 모델 목록 출처 ①비서 Secretary/_state/model_latest.json → ②Secretary/config/models.yaml → ③앱 내장 표(council_models.BUILTIN) · 계열마다 현행 + 직전 keep_prev 개 · 사라진 판은 목록에서 뺌 · 별칭(opus·fable·sonnet·haiku)은 그대로
+    keep_prev: 1
+    source: auto          # auto(①→②→③) · latest(①만) · yaml(②만) · builtin(③만)
+    gemini_pin:           # 모델 칸 비움 + agy 기본(settings.json)이 지금 agy 목록에 없는 판이면 출처의 agy 현행 판을 명시해 부른다(0-3 실측 — 기본 「Gemini 3.1 Pro (High)」 는 agy 목록에 없음)
+      default: false      # 6③ 측정 PENDING(12-16 agy 가 켬·끔 모두 무응답 — 효과 미측정) · 켜려면 true 또는 호출 features.gemini_pin=true
+  date_table:             # STEP 3 — 서안 날짜를 기계로 뽑아 간격을 코드가 셈한 표를 서기·종합 지시문에 붙이고 「간격은 이 표 값만」 · 결과 글의 간격이 표와 어긋나면 머리 경고 1줄(council_dates.py)
+    enabled:
+      legal: true         # 3-3 측정(5O L1·L2 서기 재정리 켬/끔 · 채점 2)으로 — 보고서 [결정]
+      decision: false     # 측정 전 — 끔
+      default: false      # 다른 종류는 켜도 날짜 2개 이상일 때만(min_dates)
+    min_dates: 2
+    max_rows: 30
+    check: true           # 결과 글 간격 검사(경고만 · 본문 무수정)
+  scorecard:              # STEP 4 — 좌석 성적표가 시험·회차 측정 run(caller.track TEST · 합의부 회차 5x)을 기본 제외 · 표 머리 「뺀 run n건」 · 화면·API ?test=1 = 시험 포함 · seat_scores.jsonl 은 그대로
+    include_test: false
+r5q:                      # 회차 5Q(2026-12-18 — 보고 _state/ROUND5Q_20261218.md) · 새PC 이전 · 미디어 도구(council_media.py) · 작업 기기 배치 · 영상·PPT · 레시피 원장 · 호출자는 features {recipe_memory, placement: 참/거짓} 로 이번 질의만 덮는다 · 도구형 kind(engineers media·3d·sim / design video·pptx) 아니면 무관(바이트 같은 동작)
+  placement:              # STEP 5 — 작업 기기 배치: 기본형(글·검색) = 부른 기기 · 도구형 = 도구가 있는 기기(tool_host) · 대형 메모리(need_vram_gb > 이 기기 GPU) = big_host(SSH — 단추·호출 칸으로 부를 때만)
+    enabled: true
+    tool_host: ""         # 기기 이름 — 빈 값 = 부른 기기 · 기기별 값은 settings.json 의 protocol.r5q.placement
+    big_host: ""
+    vram_gb_fallback: 16
+  codex_win_sandbox: auto   # 회차 5Q — Codex Windows 샌드박스 실행기 · auto = 상승 실행기(config.toml [windows] sandbox="elevated")가 「runner pipe-in 연결 시간 초과」로 안 뜨면 그 호출을 -c windows.sandbox="unelevated" 로 한 번 다시 · 그 뒤로는 처음부터 · config = 늘 config.toml 따름 · unelevated = 늘 · config.toml 은 고치지 않는다(새PC 실측)
+  atom_policy: yield      # STEP 5-3 — 법학AI학습 우선 · ATOM 이 바쁘면(GPU 사용률 ≥ atom_busy.gpu_util_pct 또는 학습 잠금) 기다리거나(wait) 이 기기로 낮춤 · 사용자 결정 칸(yield | share)
+  atom_busy:
+    gpu_util_pct: 30
+    ssh_timeout: 20
+  recipe_memory:          # STEP 6-2 — 지난 출품의 점수·사람 반응(채택·수정·버림)을 출품 지시문에 「참고 레시피」로 붙임 · 원장 <볼트>/_state/council/media_recipes.jsonl(덧붙이기만)
+    enabled:
+      default: false      # 7 측정 전 끔 — 켜려면 true 또는 호출 features.recipe_memory=true
+    top: 3
+    recent_edits: 3
+  index_shard:            # 1-2 — 켜면 run 색인을 기기별 조각 index.<기기>.jsonl 에 쓴다(여러 기기가 같은 Drive 파일에 덧붙이는 충돌 방지) · 읽기는 늘 합침
+    enabled:
+      default: false      # 사용자 결정 칸 — 서버PC·새PC 가 동시에 돌기 시작하면 켠다(보고서 [결정] 권고)
+  render_timeout: 600     # 렌더 1건 상한(초) — 예산 10분
+  max_mb: 500             # 산출물 1건 상한(MB)
+  media_check:
+    blank_max: 0.5        # 빈(검은) 프레임 비율 상한
+    dur_tol: 0.6          # 길이 허용 오차(초)
+    preview_px: 480
+  video:
+    sec: 10
+    size: 1080
+    voice: ko-KR-SunHiNeural
+    whisper_model: base
+    fps: 30
+  pptx:
+    pages: 5
+    page_px: 960
+modes:
+  M1:
+    name: 빠른 질의
+    input: 질문
+    seats: all
+    machine_check: case_numbers
+    rounds_max: 0
+    run: native
+    output: 좌석별 답 나란히(종합 없음) · seat_<엔진>.md
+    role: ""
+  M2:
+    name: 종합 보고
+    input: 질문(+첨부)
+    seats: all
+    machine_check: case_numbers
+    rounds_max: 0
+    run: native
+    output: final.md(현행 최종보고서) · issues.jsonl(검증대장·사건번호 판정)
+    role: ""
+  M3:
+    name: 교차 검수
+    input: 파일 경로 + 기준(게이트 항목·합격 기준)
+    seats: exclude_author_2
+    machine_check: none
+    rounds_max: 2
+    run: native
+    output: issues.jsonl(위치·유형·심각도·근거 · 상태 제기) · final.md(이견 목록 요약) · 고치지 않는다
+    role: |
+      너는 다른 회사가 쓴 문서를 검수하는 독립 검수자다. 문서를 고치지 말고 문제만 지적하라.
+      찾을 것: 사실 오류 · 근거 없는 단정 · 내부 모순 · 빠진 전제 · 실행 불가능한 절차 · 수치·날짜 불일치 · 형식 결함.
+      지적마다 위치(절 제목·표 이름·줄의 첫 몇 글자 중 잡히는 것)와 원문 구절을 적어라. 근거가 문서 밖에 있으면 URL 이나 출처를 적고, 없으면 비워 둬라.
+      칭찬·요약·총평은 쓰지 마라. 문제가 없으면 표 없이 「지적 없음」 한 줄만 써라.
+  M4:
+    name: 근거 사냥
+    input: 명제·쟁점
+    seats: all
+    machine_check: case_numbers
+    rounds_max: 0
+    run: m2_with_role
+    output: 근거 후보 표(URL·식별·인용 위치·확인 상태) — 전용 후처리 5C
+    role: |
+      아래 명제를 뒷받침하거나 반박하는 근거 후보를 찾아라. 각 후보는 표 한 줄 — | 근거 | 식별(URL·사건번호·조문·DOI) | 인용 위치(면·조·문단) | 뒷받침/반박 | 확인 상태(직접 열어 봄/검색 결과만) |.
+      직접 열어 보지 못한 것은 「검색 결과만」으로 적어라. 본문 반입은 원문 확인 뒤다.
+  M5:
+    name: 공백 반증
+    input: 「~하는 규정이 없다」 문단
+    seats: all
+    machine_check: case_numbers
+    rounds_max: 0
+    run: m2_with_role
+    output: 준용·위임·부칙·특례·반대 조문 후보 — 전용 후처리 5C
+    role: |
+      아래 문단은 「그런 규정이 없다」고 말한다. 그 주장을 깨뜨릴 수 있는 조문을 찾아라 — 준용 조문 · 위임 법령(시행령·시행규칙·고시) · 부칙 · 특례법 · 반대 취지 조문.
+      후보마다 법령명·조문 번호·해당 구절을 적고, 원문을 직접 열어 확인했는지 밝혀라.
+  M6:
+    name: 역어 합의
+    input: 원어 + 문맥
+    seats: all
+    machine_check: none
+    rounds_max: 0
+    run: m2_with_role
+    output: 역어 후보 비교표 → 사람 확정 — 전용 후처리 5C
+    role: |
+      아래 원어의 한국어 역어 후보를 제시하라. 표 — | 역어 | 근거(법령 국문본·조약 정본·학술 용례 · 출처) | 장점 | 단점 |. 확정은 사람이 한다.
+  M7:
+    name: 자문
+    input: 문제 요약 + 로그·설계 문서 경로
+    seats: exclude_author_2
+    machine_check: none
+    rounds_max: 0
+    run: m2_with_role
+    output: 조언 목록(실행은 원 회차) — 전용 후처리 5C
+    role: |
+      아래 문제에 대한 조언을 번호 목록으로 써라. 조언마다 근거(로그 줄·문서 구절)와 위험을 한 줄씩. 직접 실행하지 말고 조언만.
+  M8:
+    name: 심사자 모의
+    input: 원고 + 투고규정
+    seats: all
+    machine_check: case_numbers
+    rounds_max: 0
+    run: m2_with_role
+    output: 심사의견서(좌석마다) + 공통 지적 — 전용 후처리 5C
+    role: |
+      너는 익명 심사자다. 아래 원고를 투고규정에 비추어 심사하라 — 게재 가/수정 후 게재/수정 후 재심/게재 불가 중 하나와 이유, 주요 지적, 사소한 지적.
+  M9:
+    name: 사실 검수
+    input: 파일·폴더(원고 / 번역문 + 원문) · 선택 gate_reports
+    seats: exclude_author_2
+    machine_check: case_numbers,statutes,doi
+    rounds_max: 2
+    run: native
+    output: items.md(위치·유형·원문·판정·근거·제기 좌석) · issues.jsonl · final.md(요약) · 고치지 않는다
+    role: |
+      너는 사실 검수자다. 아래 항목마다 원문 구절이 사실과 맞는지 판단하라. 확신이 없으면 「의심」으로, 확인할 수 없으면 「확인불가」로 적어라.
+      판단의 근거(URL·조문·면)를 열어 봤으면 적고, 열어 보지 못했으면 비워라. 추측으로 「문제없음」을 주지 마라.
+    role_translation: |
+      너는 번역 검수자다. 원문(source)과 역문(target) 짝을 대조해 다음만 찾아라 — 누락 · 추가 · 수치 변경 · 부정 반전 · 고유명사 오류.
+      문체·어순·역어 선호는 지적하지 마라. 지적마다 원문 구절과 역문 구절을 함께 적어라.

@@ -1,0 +1,13 @@
+{
+  "name": "council-remotion-tpl",
+  "private": true,
+  "version": "1.0.0",
+  "description": "합의부 5Q — Remotion 최소 틀(좌석 출품·media_doctor 2초 시험). node_modules 는 로컬 집에만 설치한다.",
+  "scripts": {"render": "remotion render src/index.ts Main out.mp4"},
+  "dependencies": {
+    "@remotion/cli": "4.0.550",
+    "remotion": "4.0.550",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  }
+}
