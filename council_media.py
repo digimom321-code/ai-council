@@ -28,6 +28,7 @@ import sys
 import tarfile
 import threading
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -55,6 +56,12 @@ R5Q_DEFAULT = {
     },
     "atom_policy": "yield",              # yield(바쁘면 새PC 로 낮춤) · wait(기다림 표시) · use(바빠도 씀 — 사용자 결정 칸)
     "atom_busy": {"gpu_util_pct": 30, "ssh_timeout": 20},
+    # COUNCIL-1S(2026-12-20) — 윈도 작업자(새PC · hosts 칸 os=windows) 바쁨 · 정책. ATOM(linux) 길은 이 칸을 읽지 않는다.
+    "newpc_policy": {"policy": "yield",  # yield(서버에 도구 있으면 서버로 낮춤 · 없으면 기다림) · wait(기다림) · use(바빠도 씀)
+                     "wait_max_s": 600, "wait_step_s": 60, "recheck_s": 60, "design_remote": True},
+    "newpc_busy": {"gpu_util_pct": 30, "samples": 3, "ssh_timeout": 20,
+                   "proc_patterns": [], "ollama_allow": ["bge-m3"], "caller_marks": {},
+                   "board": "", "board_line": "GPU 작업:", "board_fresh_min": 60},
     "recipe_memory": {"enabled": {"default": False}, "top": 3, "recent_edits": 3},   # STEP 6-2 — 기본 끔(측정 뒤)
     "render_timeout": 600,               # 렌더 1건 시간 상한(초) · 예산 10분
     "max_mb": 500,                       # 산출물 1건 크기 상한
@@ -363,9 +370,10 @@ def missing_note(need, miss):
 
 
 # ================================================================== STEP 5 — 작업 기기 배치 · 작업자 길
-def place(kind, need="", need_vram_gb=0.0, atom_state=None, doc=None, job=None, here=None):
+def place(kind, need="", need_vram_gb=0.0, atom_state=None, doc=None, job=None, here=None, newpc_state=None, wait=True):
     """배치 규칙(값 칸 r5q.placement) → dict(where=local|remote|none|wait, host, ssh, why).
-       기본형(글) = 부른 기기 · 도구형 = 도구 있는 기기(새PC 기본) · 대형 메모리 = ATOM(바쁘면 yield)."""
+       기본형(글) = 부른 기기 · 도구형 = 도구 있는 기기(새PC 기본) · 대형 메모리 = ATOM(바쁘면 yield).
+       COUNCIL-1S: tool_host 가 윈도 작업자(hosts os=windows)면 보내기 전 newpc_busy → newpc_policy(newpc_state = 회귀용 주입 · wait=False = 미리보기)."""
     pc = conf("placement")
     here = here or host()
     if not on(job, "placement") or not need:
@@ -391,8 +399,140 @@ def place(kind, need="", need_vram_gb=0.0, atom_state=None, doc=None, job=None, 
     th = pc.get("tool_host") or ""
     ssh = (hosts.get(th) or {}).get("ssh") or ""
     if th and th.upper() != here.upper() and ssh:
-        return dict(where="remote", host=th, ssh=ssh, why=f"도구형 — 이 기기에 {', '.join(miss)} 없음 → {th}")
+        w = dict(where="remote", host=th, ssh=ssh, why=f"도구형 — 이 기기에 {', '.join(miss)} 없음 → {th}")
+        if _is_win(hosts.get(th)):                      # COUNCIL-1S — 윈도 작업자(새PC GPU): 바쁨 판정 → newpc_policy
+            if kind == "design" and not conf("newpc_policy").get("design_remote"):
+                return w                                # design_remote 끔 = 5Q 그대로(dsg_run 이 none 으로 바꾼다 · SSH 0)
+            w = _newpc_gate(w, hosts.get(th) or {}, job, newpc_state, wait=wait)
+        return w
     return dict(where="none", host=here, ssh="", why=missing_note(need, miss), missing=miss)
+
+
+# --- COUNCIL-1S(2026-12-20) — 윈도 작업자(새PC = GPU 작업자 · SSH · 부를 때만 · 상주물 0)
+def host_cfg(name):
+    """hosts 칸에서 기기 하나(대소문자 무시) → dict · 없으면 {}."""
+    hs = conf("placement").get("hosts") or {}
+    for k, v in (hs.items() if isinstance(hs, dict) else ()):
+        if str(k).upper() == str(name or "").upper():
+            return dict(v) if isinstance(v, dict) else {}       # 파서가 맵으로 못 읽은 칸 = 없음(안전측)
+    return {}
+
+
+def _is_win(hc):
+    return str((hc or {}).get("os") or "").lower() == "windows"
+
+
+def design_remote_ok(where):
+    """Design 영상·PPT 를 작업자에서 렌더해도 되는가 — 윈도 작업자(새PC) · multiai 칸 · newpc_policy.design_remote 켬."""
+    hc = host_cfg((where or {}).get("host"))
+    return bool(_is_win(hc) and hc.get("multiai") and conf("newpc_policy").get("design_remote"))
+
+
+def _newpc_gate(w, hc, job, state=None, wait=True):
+    """도구 없는 서버 일 → 새PC 로 보내기 전 바쁨 판정. 비었으면 remote(+작업자 도구 경로) · 바쁘면 정책(기다림/서버 낮춤) · 사유 meta."""
+    np_ = conf("newpc_policy")
+    pol = str(((job or {}).get("features") or {}).get("newpc_policy") or np_.get("policy") or "yield").lower()
+    st = state if state is not None else newpc_busy(w["host"], hc)
+    w = dict(w, policy=pol, busy=_slim(st), tools=st.get("tools") or {}, checked_at=time.time(), why0=w.get("why0") or w["why"])
+    if not st.get("busy"):
+        return dict(w, why=w["why"] + f" · 새PC 비어 있음({st.get('why')})")
+    if pol == "use":
+        return dict(w, why=w["why"] + f" · 새PC 바쁨({st.get('why')}) — use: 바빠도 씀")
+    mx, step = float(np_.get("wait_max_s") or 0), max(1.0, float(np_.get("wait_step_s") or 60))
+    t0 = time.time()
+    while wait and state is None and time.time() - t0 + step <= mx:
+        time.sleep(step)
+        st = newpc_busy(w["host"], hc)
+        if not st.get("busy"):
+            return dict(w, busy=_slim(st), tools=st.get("tools") or w["tools"], waited_s=round(time.time() - t0), checked_at=time.time(),
+                        why=w["why"] + f" · 새PC 바빴다가 비어 {round(time.time() - t0)}초 뒤 보냄")
+    waited = round(time.time() - t0)
+    return dict(w, where="wait", busy=_slim(st), waited_s=waited, downgraded=False,
+                why=f"새PC 바쁨({st.get('why')}) — {pol}: 이 기기에 도구 없음 · " +
+                    (f"{waited}초 기다린 뒤에도 바쁨 — 실행 안 함(다른 계산 우선)" if wait and state is None else "기다림(실행 안 함 · 다른 계산 우선)"))
+
+
+def _slim(st):
+    return {k: st.get(k) for k in ("busy", "why", "util", "reach", "procs", "ollama", "marks") if k in (st or {})}
+
+
+def _caller_marks(nb):
+    """호출 기기 쪽 표지 파일(예: 배경 색인 진행 파일)이 fresh_min 안에 바뀌었으면 사유 1줄씩."""
+    out = []
+    cm = nb.get("caller_marks") or {}
+    for mk in (cm.values() if isinstance(cm, dict) else cm):
+        if not isinstance(mk, dict):
+            continue
+        p = os.path.expandvars(str((mk or {}).get("path") or ""))
+        try:
+            age = (time.time() - os.path.getmtime(p)) / 60
+        except OSError:
+            continue
+        if age <= float(mk.get("fresh_min") or 15):
+            out.append(f"{mk.get('label') or os.path.basename(p)}({age:.0f}분 전 갱신)")
+    return out
+
+
+def _board(nb):
+    """상태판(board · 볼트 기준) 「board_line <일>」 줄 — fresh 안이고 「없음」이 아니면 사유."""
+    rel = str(nb.get("board") or "").strip()
+    if not rel:
+        return ""
+    try:
+        v = _cm().A("vault_dir")(None)
+    except Exception:
+        v = ""
+    p = rel if os.path.isabs(rel) else os.path.join(v or "", rel)
+    try:
+        if (time.time() - os.path.getmtime(p)) / 60 > float(nb.get("board_fresh_min") or 60):
+            return ""
+        with open(p, encoding="utf-8") as fh:
+            for ln in fh:
+                if (nb.get("board_line") or "GPU 작업:") in ln:
+                    val = ln.split(":", 1)[1].split("·")[0].strip()
+                    return "" if val.startswith("없음") else f"상태판 GPU 작업({val[:40]})"
+    except OSError:
+        return ""
+    return ""
+
+
+def newpc_busy(name=None, hc=None):
+    """윈도 작업자가 다른 계산으로 바쁜가(읽기만 · SSH 1회 · 실행 0). ①GPU 사용률 표본 최대 ≥ 기준 ②작업 프로세스(proc_patterns)
+       ③Ollama 에 허용 밖 모델 ④호출 기기 표지 파일 ⑤상태판 ⑥접속 실패 = 바쁨(안전측). → dict(busy, why, util, reach, tools…)."""
+    pc = conf("placement")
+    name = name or pc.get("tool_host") or ""
+    hc = hc if hc is not None else host_cfg(name)
+    nb = conf("newpc_busy")
+    if not hc.get("ssh"):
+        return dict(busy=True, why="접속 길 없음", reach=False)
+    rs = _caller_marks(nb)
+    b = _board(nb)
+    if b:
+        rs.append(b)
+    mai = str(hc.get("multiai") or "")
+    rc, out, err = ssh_call(hc["ssh"], "busy", dict(samples=int(nb.get("samples") or 3), proc_patterns=nb.get("proc_patterns") or [],
+                                                     doctor=(mai.rstrip("\\/") + "\\_state\\media_doctor.json") if mai else ""),
+                            timeout=int(nb.get("ssh_timeout") or 20) + 40, hc=hc)
+    try:
+        if rc != 0:                                     # Codex C9 — SSH·원격 실행이 실패면 응답이 있어도 믿지 않는다(바쁨)
+            raise ValueError(f"rc {rc}")
+        d = json.loads(out.decode("utf-8", "replace").strip().splitlines()[-1])
+    except Exception:
+        return dict(busy=True, why=f"접속 실패({(err or 'rc ' + str(rc))[:80]}) — 바쁨으로 봄", reach=False, marks=rs)
+    u = _num(d.get("util"))
+    if u is None:
+        rs.insert(0, "GPU 못 잼(nvidia-smi) — 바쁨으로 봄")
+        u = 0
+    elif u >= float(nb.get("gpu_util_pct") or 30):
+        rs.insert(0, f"GPU {u:.0f}%")
+    if d.get("procs"):
+        rs.append("작업 프로세스 " + "; ".join(d["procs"])[:120])
+    allow = [str(a).lower() for a in (nb.get("ollama_allow") or [])]
+    om = [x for x in (d.get("ollama") or []) if not any(str(x).lower().startswith(a) for a in allow)]
+    if om:
+        rs.append("Ollama 다른 모델 " + ", ".join(om)[:80])
+    return dict(busy=bool(rs), why=(" · ".join(rs) if rs else f"GPU {u:.0f}%"), util=u, reach=True, procs=d.get("procs") or [],
+                ollama=d.get("ollama") or [], marks=rs, tools=d.get("tools") or {}, worker=d.get("host"))
 
 
 # --- 원격 작업자(SSH) — 단추 누를 때만 접속 · 상주 폴러 없음. 원격 쪽은 python3 하나로 push·run·pull·busy 를 한다.
@@ -438,12 +578,135 @@ elif v=="busy":
 '''
 
 
+# COUNCIL-1S — 윈도 작업자 쪽(새PC). 원격 셸이 cmd 라 인자는 b64 JSON 1개 · 묶음(tar)도 b64 · 모든 쓰기는 dir(~/council_worker/<run>) 안.
+REMOTE_PY_WIN = r'''
+import sys,os,io,json,base64,tarfile,subprocess,time,threading,re
+v=sys.argv[1];A=json.loads(base64.b64decode(sys.argv[2]).decode("utf-8")) if len(sys.argv)>2 else {}
+d=os.path.expanduser(A.get("dir") or "")
+NW=0x08000000
+def out(o):
+    sys.stdout.write(json.dumps(o,ensure_ascii=True)+"\n");sys.stdout.flush()
+def gpu():
+    r=[]
+    try:
+        o=subprocess.run(["nvidia-smi","--query-gpu=utilization.gpu,memory.used","--format=csv,noheader,nounits"],capture_output=True,text=True,timeout=20,creationflags=NW).stdout
+        for ln in o.strip().splitlines():
+            a=[x.strip() for x in ln.split(",")];r.append((float(a[0]),float(a[1])))
+    except Exception:pass
+    return r
+if v=="push":
+    os.makedirs(d,exist_ok=True);t=tarfile.open(fileobj=io.BytesIO(base64.b64decode(sys.stdin.buffer.read())),mode="r:")
+    try:t.extractall(d,filter="data")
+    except TypeError:t.extractall(d)
+    out({"ok":True})
+elif v=="run":
+    to=int(A.get("timeout") or 600);t0=time.time();peak=[None];stop=[False]
+    home=os.path.join(d,".council_tmp","home");tmp=os.path.join(d,".council_tmp","tmp")
+    for p in (home,tmp):os.makedirs(p,exist_ok=True)
+    env={k:os.environ[k] for k in (A.get("env_pass") or []) if k in os.environ}
+    env.update(HOME=home,USERPROFILE=home,APPDATA=os.path.join(home,"AppData","Roaming"),LOCALAPPDATA=os.path.join(home,"AppData","Local"),TEMP=tmp,TMP=tmp,PYTHONUTF8="1",PYTHONDONTWRITEBYTECODE="1",PYTHONIOENCODING="utf-8",MULTIAI_NO_CLI="1")
+    b0=sum(x[1] for x in gpu()) or None
+    p=subprocess.Popen(A["cmd"],shell=True,cwd=d,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=0x200|NW)
+    def poll():
+        while not stop[0]:
+            g=gpu()
+            if g:peak[0]=max(peak[0] or 0,sum(x[1] for x in g))
+            time.sleep(2)
+    threading.Thread(target=poll,daemon=True).start()
+    tmo=False
+    try:o,_=p.communicate(timeout=to)
+    except subprocess.TimeoutExpired:
+        tmo=True;subprocess.run(["taskkill","/T","/F","/PID",str(p.pid)],capture_output=True,timeout=30,creationflags=NW)
+        try:o,_=p.communicate(timeout=20)
+        except Exception:o=b""
+    stop[0]=True;txt=(o or b"").decode("utf-8","replace")
+    g=dict(peak_mb=peak[0],base_mb=b0,delta_mb=round(peak[0]-b0,0)) if peak[0] is not None and b0 is not None else None
+    out({"rc":None if tmo else p.returncode,"sec":round(time.time()-t0,1),"timeout":tmo,"tail":"\n".join(txt.rstrip().splitlines()[-25:])[-3000:],"out":txt[-100000:],"gpu_peak_mb":g,"host":os.environ.get("COMPUTERNAME","")})
+elif v=="pull":
+    sub=A.get("sub") or ".";pre=A.get("prefix") or "";b=io.BytesIO();t=tarfile.open(fileobj=b,mode="w:");p=os.path.join(d,sub)
+    if os.path.isdir(p):
+        for f in sorted(os.listdir(p)) if pre else ["."]:
+            if pre and not (f.startswith(pre) and os.path.isfile(os.path.join(p,f))):continue
+            t.add(os.path.join(p,f) if pre else p,arcname=f)
+    t.close();sys.stdout.write(base64.b64encode(b.getvalue()).decode()+"\n");sys.stdout.flush()
+elif v=="busy":
+    s=[]
+    for i in range(max(1,int(A.get("samples") or 3))):
+        if i:time.sleep(1)
+        s.append(gpu())
+    xs=[x[0] for g in s for x in g];u=max(xs) if xs else None;mem=max([sum(x[1] for x in g) for g in s] or [0])
+    procs=[]
+    pats=[re.compile(x,re.I) for x in (A.get("proc_patterns") or [])]
+    if pats:
+        try:
+            o=subprocess.run(["powershell","-NoProfile","-NonInteractive","-Command","Get-CimInstance Win32_Process | ForEach-Object { [string]$_.ProcessId + ' ' + $_.CommandLine }"],capture_output=True,timeout=30,creationflags=NW).stdout.decode("utf-8","replace")
+            me=str(os.getpid())
+            for ln in o.splitlines():
+                if ln.split(" ",1)[0]==me or "council_worker" in ln:continue
+                for r in pats:
+                    m=r.search(ln)
+                    if m:procs.append(m.group(0)[:60]);break
+        except Exception as e:procs.append("프로세스 목록 실패 "+type(e).__name__)
+    om=[]
+    try:
+        import urllib.request
+        om=[x.get("name") for x in json.loads(urllib.request.urlopen("http://127.0.0.1:11434/api/ps",timeout=3).read().decode()).get("models") or []]
+    except Exception:pass
+    tools={}
+    try:
+        dd=json.load(open(A.get("doctor") or "",encoding="utf-8"))
+        tools={k:x.get("path") for k,x in (dd.get("tools") or {}).items() if x.get("ok")}
+    except Exception:pass
+    out({"util":u,"mem":mem,"procs":sorted(set(procs)),"ollama":om,"tools":tools,"host":os.environ.get("COMPUTERNAME","")})
+elif v=="pipe":
+    lh=os.path.join(d,"_local");sp=os.path.join(d,"worker_settings.json")
+    json.dump({"local_root":lh,"draft_dir":"","docs_mirror":"","vault":""},open(sp,"w",encoding="utf-8"))
+    os.environ["MULTIAI_SETTINGS"]=sp;os.environ["MULTIAI_LOCAL_HOME"]=lh   # 작업자 기기 settings.json 대신 run 폴더 안 설정(쓰기 = 작업자 폴더 안만)
+    sys.path.insert(0,A["multiai"]);os.chdir(d)
+    try:
+        import council_media as M
+        e=json.load(open(os.path.join(d,"entry.json"),encoding="utf-8"))
+        fn=M.video_pipeline if A.get("form")=="video" else M.pptx_pipeline
+        r=fn(e,d,A.get("letter") or "A",{"id":A.get("job_id") or "x"})
+    except Exception as ex:
+        r=dict(err=(type(ex).__name__+": "+str(ex))[:300],mok=False,mdefects=["작업자 예외"])
+    r["host"]=os.environ.get("COMPUTERNAME","");out(r)
+'''
+
+
 def _ssh_exe():
     return os.environ.get("MULTIAI_SSH") or shutil.which("ssh") or "ssh"
 
 
-def ssh_call(target, verb, args=(), stdin=b"", timeout=60):
-    """원격 1회 — python3 -c <REMOTE_PY> verb args. → (rc, stdout 바이트, stderr 글). MULTIAI_SSH = 가짜 SSH(회귀)."""
+def _win_remote(hc, verb, args):
+    """윈도 작업자 원격 명령 1줄 — "<python>" -B -X utf8 -c <zlib·b64 REMOTE_PY_WIN> verb <b64 JSON>(cmd 따옴표 문제 0)."""
+    code = ("import base64,zlib;exec(zlib.decompress(base64.b64decode('" +
+            base64.b64encode(zlib.compress(REMOTE_PY_WIN.encode("utf-8"), 9)).decode() + "')))")
+    a = base64.b64encode(json.dumps(args if isinstance(args, dict) else {}, ensure_ascii=False).encode("utf-8")).decode()
+    return f'"{hc.get("python") or "python"}" -B -X utf8 -c "{code}" {verb} {a}'   # -B = 작업자 쪽 __pycache__ 0(Codex C11 · pipe 가 multiai 를 import)
+
+
+def _key_opts(hc):
+    k = os.path.expandvars(str((hc or {}).get("key_file") or ""))
+    return ["-i", k, "-o", "IdentitiesOnly=yes"] if k and os.path.isfile(k) else []
+
+
+def ssh_call(target, verb, args=(), stdin=b"", timeout=60, hc=None):
+    """원격 1회 — python3 -c <REMOTE_PY> verb args. → (rc, stdout 바이트, stderr 글). MULTIAI_SSH = 가짜 SSH(회귀).
+       COUNCIL-1S: hc(hosts 칸)가 os=windows 면 윈도 작업자(_win_remote · args = dict) · hc 없으면 종전과 같다."""
+    if _is_win(hc):
+        remote = _win_remote(hc, verb, args)
+        exe = _ssh_exe()
+        cmd = (([sys.executable, exe] if exe.endswith(".py") else [exe]) + _key_opts(hc) +
+               ["-o", "BatchMode=yes", "-o", f"ConnectTimeout={int(conf('newpc_busy').get('ssh_timeout') or 20)}", target, remote])
+        try:
+            p = subprocess.run(cmd, input=stdin, capture_output=True, timeout=timeout,
+                               creationflags=(0x08000000 if os.name == "nt" else 0))
+            return p.returncode, p.stdout or b"", (p.stderr or b"").decode("utf-8", "replace")[-500:]
+        except subprocess.TimeoutExpired:
+            return None, b"", "시간 초과"
+        except Exception as e:
+            return None, b"", f"{type(e).__name__}: {e}"
     code = "import base64;exec(base64.b64decode('" + base64.b64encode(REMOTE_PY.encode()).decode() + "'))"
     remote = " ".join(shlex.quote(x) for x in ["python3", "-c", code, verb] + [str(a) for a in args])
     exe = _ssh_exe()
@@ -498,6 +761,14 @@ def run_unit(unit, where):
         return v
     if where.get("where") != "remote":
         return dict(ran=False, rc=None, sec=0, timeout=False, tail=where.get("why", ""), out="", worker=where.get("host"), worker_where=where.get("where"))
+    hc = host_cfg(where.get("host"))
+    if _is_win(hc):                                     # COUNCIL-1S — 윈도 작업자(새PC) · 같은 push → run → pull
+        with _WIN_SEM:                                  # 작업자 쪽 실행은 한 번에 1건(좌석 동시 전송 0 · 새PC GPU 양보)
+            w2 = _recheck(where, hc)
+            if w2.get("where") != "remote":
+                return dict(ran=False, rc=None, sec=round(time.time() - t0, 1), timeout=False, tail=w2.get("why", ""), out="",
+                            worker=w2.get("host"), worker_where=w2.get("where"), placement_recheck=_slim(w2.get("busy") or {}))
+            return _run_unit_win(unit, w2, hc, cwd, cmd, to, t0)
     tgt = where["ssh"]
     rdir = f"~/council_worker/{unit.get('run_id') or 'run'}_{unit.get('label') or 'w'}"
     rc, out, err = ssh_call(tgt, "push", [rdir], stdin=_tar_dir(cwd), timeout=300)
@@ -522,6 +793,99 @@ def run_unit(unit, where):
                 got += 1
     v.update(ran=True, worker=where["host"], worker_where="remote", pulled=got, remote_dir=rdir, sec_total=round(time.time() - t0, 1))
     return v
+
+
+_WIN_SEM = threading.Semaphore(1)
+
+
+def _recheck(where, hc):
+    """보내기 직전 재판정 — 배치 판정이 recheck_s 보다 오래됐으면 newpc_busy 를 다시 묻고 정책대로(기다림 포함). 정책은 배치 때 값."""
+    np_ = conf("newpc_policy")
+    if time.time() - float(where.get("checked_at") or 0) <= float(np_.get("recheck_s") or 60):
+        return where
+    base = dict(where, why=where.get("why0") or where.get("why", ""))
+    return _newpc_gate(base, hc, dict(features=dict(newpc_policy=where.get("policy") or np_.get("policy"))), None, wait=True)
+
+
+def _untar_b64(out, dst_dir):
+    """윈도 작업자 pull 응답(b64 tar 1줄) → dst_dir 에 풀기(절대경로·.. 거부) → 받은 파일 수."""
+    try:
+        tb = base64.b64decode(out.decode("ascii", "replace").strip().splitlines()[-1])
+    except Exception:
+        return 0
+    got = 0
+    with tarfile.open(fileobj=io.BytesIO(tb), mode="r:") as t:
+        for m in t.getmembers():
+            if not m.isfile() or m.name.startswith(("/", "..", "\\")) or ".." in re.split(r"[\\/]", m.name) or ":" in m.name:
+                continue
+            dst = os.path.join(dst_dir, m.name)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with t.extractfile(m) as fh, open(dst, "wb") as fo:
+                fo.write(fh.read())
+            got += 1
+    return got
+
+
+def _run_unit_win(unit, where, hc, cwd, cmd, to, t0):
+    tgt = where["ssh"]
+    rdir = f"~/council_worker/{unit.get('run_id') or 'run'}_{unit.get('label') or 'w'}"
+    base = dict(worker=where["host"], worker_where="remote", remote_dir=rdir, placement_why=where.get("why", ""))
+    rc, out, err = ssh_call(tgt, "push", dict(dir=rdir), stdin=base64.b64encode(_tar_dir(cwd)), timeout=300, hc=hc)
+    if rc != 0:
+        return dict(base, ran=False, rc=None, sec=round(time.time() - t0, 1), timeout=False, tail=f"작업자 보내기 실패: {err[:200]}", out="")
+    env_pass = (_ce().r5m_conf("eng") or {}).get("env_pass") or []
+    rc, out, err = ssh_call(tgt, "run", dict(dir=rdir, timeout=to, cmd=cmd, env_pass=env_pass), timeout=to + 90, hc=hc)
+    try:
+        v = json.loads(out.decode("utf-8", "replace").strip().splitlines()[-1])
+    except Exception:
+        v = dict(rc=None, sec=0, timeout=False, tail=f"작업자 실행 응답 못 읽음: {err[:200]}", out="")
+    rc2, tb, err2 = ssh_call(tgt, "pull", dict(dir=rdir, sub=unit.get("out_sub") or "."), timeout=300, hc=hc)
+    got = _untar_b64(tb, os.path.join(cwd, unit.get("out_sub") or ".")) if rc2 == 0 else 0
+    v.update(base, ran=True, pulled=got, sec_total=round(time.time() - t0, 1))
+    if rc2 != 0 or not got:                             # 당겨오기 실패 = 통과로 세지 않음(산출물이 서버에 없다)
+        v.update(rc=v.get("rc") if v.get("rc") not in (0,) else None,
+                 tail=(v.get("tail") or "") + f"\n[작업자 당겨오기 실패 — rc {rc2} · {str(err2)[:160]}]")
+    return v
+
+
+def remote_pipeline(form, entry, gd, letter, job, where):
+    """Design 영상·PPT 출품 1건을 윈도 작업자(새PC)의 같은 파이프라인(새PC MultiAI 의 video/pptx_pipeline)으로 →
+       산출 entry_<안>.* 를 gallery(gd)로 당김 → 파이프라인 결과 dict(+worker·sec_total). 작업자 쓰기 = ~/council_worker/<run> 안."""
+    t0 = time.time()
+    hc = host_cfg(where.get("host"))
+    jid = str((job or {}).get("id") or "x")
+    base = dict(worker=where.get("host"), worker_where="remote")
+    if not (_is_win(hc) and where.get("where") == "remote" and hc.get("multiai")):
+        return dict(base, err="작업자 길 없음(hosts 칸 os=windows·multiai)", mok=False, mdefects=["작업자 길 없음"])
+    with _WIN_SEM:
+        w2 = _recheck(where, hc)
+        if w2.get("where") != "remote":
+            return dict(base, worker_where=w2.get("where"), err=w2.get("why", ""), mok=False, mdefects=["새PC 바쁨 — 렌더 안 함"])
+        return _remote_pipeline(form, entry, gd, letter, jid, w2, hc, base, t0)
+
+
+def _remote_pipeline(form, entry, gd, letter, jid, where, hc, base, t0):
+    st = os.path.join(local_media_root(), "remote_in", f"{jid}_{letter}")
+    os.makedirs(st, exist_ok=True)
+    _ce()._w(os.path.join(st, "entry.json"), json.dumps(dict(code=entry.get("code") or "", script=entry.get("script") or ""), ensure_ascii=False))
+    rdir = f"~/council_worker/{jid}_{letter}_{form}"
+    rc, out, err = ssh_call(where["ssh"], "push", dict(dir=rdir), stdin=base64.b64encode(_tar_dir(st)), timeout=300, hc=hc)
+    if rc != 0:
+        return dict(base, err=f"작업자 보내기 실패: {err[:200]}", mok=False, mdefects=["작업자 보내기 실패"], sec_total=round(time.time() - t0, 1))
+    rc, out, err = ssh_call(where["ssh"], "pipe", dict(dir=rdir, form=form, letter=letter, job_id=jid, multiai=hc["multiai"]),
+                            timeout=int(conf("render_timeout") or 600) + 180, hc=hc)
+    try:
+        r = json.loads(out.decode("utf-8", "replace").strip().splitlines()[-1])
+    except Exception:
+        r = dict(err=f"작업자 응답 못 읽음: {(err or '')[:200]}", mok=False, mdefects=["작업자 응답 없음"])
+    rc2, tb, err2 = ssh_call(where["ssh"], "pull", dict(dir=rdir, sub=".", prefix=f"entry_{letter}"), timeout=300, hc=hc)
+    got = _untar_b64(tb, gd) if rc2 == 0 else 0
+    r.update(base, pulled=got, remote_dir=rdir, sec_total=round(time.time() - t0, 1))
+    miss = [r.get(x) for x in ("video", "pptx", "png") if r.get(x) and not os.path.isfile(os.path.join(gd, str(r.get(x))))]
+    if rc2 != 0 or not got or miss:                     # 당겨오기 실패 = 통과로 세지 않음
+        r.update(mok=False, mdefects=list(r.get("mdefects") or []) + ["작업자 당겨오기 실패"],
+                 err=(r.get("err") or "") + f" 당겨오기 실패(rc {rc2} · 없음 {miss[:3]} · {str(err2)[:120]})")
+    return r
 
 
 class _gpu_peak_thread:

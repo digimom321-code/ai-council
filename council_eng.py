@@ -619,10 +619,12 @@ def impl_prompt(job, key, ws, info, text_only):
     head = (_role(job) + "\n\n" if _role(job) else "") + "[과제]\n" + _task(job) + "\n\n"
     if info.get("pack") in ("media", "3d", "sim"):                     # 회차 5Q — 도구형 팩: 도구 경로 · 산출 기준(그 밖 팩은 바이트 같음)
         import council_media as CMED
-        tl = " · ".join(f"{n} = {CMED.find_tool(n) or '없음'}" for n in ("blender", "ffmpeg", "ffprobe", "python") if n in
-                        (CMED.NEEDS.get(info["pack"], []) + ["ffprobe", "python"]))
+        pl = info.get("placement") or {}
+        wt = (pl.get("tools") or {}) if (pl.get("where") == "remote" and "tools" in pl) else None   # COUNCIL-1S — 윈도 작업자(새PC)면 그 기기 도구 경로 · ATOM 은 5Q 그대로
+        tl = " · ".join(f"{n} = {((wt.get(n) or '없음') if n != 'python' else 'python') if wt is not None else (CMED.find_tool(n) or '없음')}"
+                        for n in ("blender", "ffmpeg", "ffprobe", "python") if n in (CMED.NEEDS.get(info["pack"], []) + ["ffprobe", "python"]))
         ms = info.get("media_spec") or {}
-        head += (f"[도구 — 이 기기 실측] {tl}\n" + (f"[산출 기준 — 기계가 잰다] 길이 {ms.get('sec')}초 · {ms.get('width')}×{ms.get('height') or ms.get('width')} · "
+        head += (f"[도구 — {'작업 기기 ' + str(pl.get('host')) if wt is not None else '이 기기'} 실측] {tl}\n" + (f"[산출 기준 — 기계가 잰다] 길이 {ms.get('sec')}초 · {ms.get('width')}×{ms.get('height') or ms.get('width')} · "
                                                 f"오디오 {'필요' if ms.get('audio') else '없어도 됨'} · 빈(검은) 프레임 절반 미만 · 결과 영상은 작업 폴더 안에 mp4 로\n"
                                                 if ms and info["pack"] != "sim" else "")
                  + "[실행 환경] 검증 명령은 인증값 없는 허용 환경 · 가짜 홈 · 시간 상한 안에서 돈다(네트워크·GPU 를 전제하지 말 것 — 렌더는 CPU 로도 상한 안에 끝나게).\n\n")
@@ -1183,19 +1185,21 @@ _MEDIA_KEYS = ("video", "preview", "frames", "pages", "pptx", "pdf", "script", "
 def _media_capture(items, gd, form, job, where):
     """회차 5Q — 영상·PPT 출품 → 렌더·기계 점검·대표 그림(띠) → {letter: {png(띠), video|pptx, …}} · 배치가 이 기기가 아니면 err."""
     import council_media as CMED
-    if where.get("where") != "local":
+    remote = where.get("where") == "remote"                              # COUNCIL-1S — 윈도 작업자(새PC)의 같은 파이프라인
+    if where.get("where") != "local" and not remote:
         return {g["letter"]: dict(err=where.get("why", "도구 없음")) for g in items}
     out = {}
 
     def one(g):
         try:
-            fn = CMED.video_pipeline if form == "video" else CMED.pptx_pipeline
+            fn = ((lambda e, d, L, j: CMED.remote_pipeline(form, e, d, L, j, where)) if remote else
+                  CMED.video_pipeline if form == "video" else CMED.pptx_pipeline)
             r = fn(dict(code=g.get("code") or _rd(g["src"]), script=g.get("script", "")), gd, g["letter"], job)
             r["sec_render"] = r.pop("sec", None)
             out[g["letter"]] = r
         except Exception as ex:
             out[g["letter"]] = dict(err=f"{type(ex).__name__}: {ex}"[:300], mok=False, mdefects=["렌더 예외"])
-    sem = threading.Semaphore(3)
+    sem = threading.Semaphore(1 if remote else 3)                         # 작업자 쪽은 한 번에 1건(LibreOffice 같은 프로필 충돌 · 새PC GPU 양보)
 
     def guarded(g):
         with sem:
@@ -1283,7 +1287,7 @@ def dsg_run(job):
     if media:
         import council_media as CMED
         where = CMED.place("design", form, doc=CMED.doctor_load(), job=job)
-        if where.get("where") == "remote":
+        if where.get("where") == "remote" and not CMED.design_remote_ok(where):   # COUNCIL-1S — 윈도 작업자(새PC)면 그 기기의 같은 파이프라인
             where = dict(where, where="none", why=where.get("why", "") + " — Design 렌더는 부른 기기에서만(다른 기기 렌더 = Engineers 작업자 길)")
         rb = CMED.recipe_block(job, form)
         job["_r5q"] = dict(job.get("_r5q") or {}, placement=where, form=form, host=CMED.host(), recipe_memory=bool(rb), recipe_chars=len(rb))

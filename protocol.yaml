@@ -346,6 +346,22 @@ r5q:                      # 회차 5Q(2026-12-18 — 보고 _state/ROUND5Q_20261
   atom_busy:
     gpu_util_pct: 30
     ssh_timeout: 20
+  newpc_policy:           # COUNCIL-1S — 윈도 작업자(tool_host · settings.json placement.hosts 칸 os: windows)가 다른 계산(배경 색인·학습 실험)으로 바쁠 때 · yield = 서버에 도구 있으면 서버로 낮춤 · 없으면 기다림 · wait = 기다림 · use = 바빠도 씀 · 호출 features.newpc_policy 로 이번 질의만 덮음
+    policy: yield
+    wait_max_s: 600       # 기다림 상한(초) — 넘으면 실행 안 함(where=wait · 사유 meta)
+    wait_step_s: 60
+    recheck_s: 60         # 배치 판정이 이보다 오래됐으면 보내기 직전(push 앞) 다시 판정 · 작업자 쪽 실행은 한 번에 1건
+    design_remote: true   # Design 영상·PPT 도 새PC 의 같은 파이프라인으로(끄면 5Q 처럼 「부른 기기에서만」)
+  newpc_busy:             # COUNCIL-1S — 윈도 작업자 바쁨 판정 · ①GPU 사용률 표본 최대 ≥ gpu_util_pct ②작업자 프로세스(명령줄 정규식) ③Ollama 허용 밖 모델 ④부른 기기 표지 파일(fresh_min 안 갱신) ⑤상태판 줄 ⑥SSH 실패 = 바쁨 · 기기 값(proc_patterns·caller_marks·board)은 settings.json protocol.r5q.newpc_busy
+    gpu_util_pct: 30
+    samples: 3
+    ssh_timeout: 20
+    proc_patterns: []     # 작업자에서 이 정규식에 맞는 명령줄이 돌면 바쁨(예: 색인 빌더) · 기기 값은 settings.json
+    ollama_allow: [bge-m3]
+    # caller_marks: 부른 기기에서 도는 일(작업자 GPU 를 원격으로 씀)의 표지 파일 — 이름별 맵 {이름: {path, fresh_min, label}} · settings.json 에만
+    board: ''             # (선택) 상태판 md — 볼트 기준 상대 경로 · 「board_line <일>」 줄이 board_fresh_min 분 안이고 「없음」이 아니면 바쁨
+    board_line: 'GPU 작업:'
+    board_fresh_min: 60
   recipe_memory:          # STEP 6-2 — 지난 출품의 점수·사람 반응(채택·수정·버림)을 출품 지시문에 「참고 레시피」로 붙임 · 원장 <볼트>/_state/council/media_recipes.jsonl(덧붙이기만)
     enabled:
       default: false      # 7 측정 전 끔 — 켜려면 true 또는 호출 features.recipe_memory=true

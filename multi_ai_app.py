@@ -6085,14 +6085,17 @@ def api_media_doctor():
 
 @app.get("/api/placement")
 def api_placement():
-    """회차 5Q(5-1) — 배치 판정 미리보기(실행 0): ?kind=engineers&need=3d&vram=24 · ATOM 바쁨은 ?atom=1 일 때만 SSH 로 묻는다(단추 누를 때만)."""
+    """회차 5Q(5-1) — 배치 판정 미리보기(실행 0): ?kind=engineers&need=3d&vram=24 · ATOM 바쁨은 ?atom=1 일 때만 SSH 로 묻는다(단추 누를 때만).
+       COUNCIL-1S: 새PC 작업자 바쁨은 ?newpc=1 일 때만 묻는다 · 미리보기는 기다리지 않는다(wait=False)."""
     st = CMED.atom_busy() if request.args.get("atom") else dict(busy=False, why="묻지 않음(?atom=1)")
     try:
         vr = float(request.args.get("vram") or 0)
     except ValueError:
         vr = 0.0
-    p = CMED.place(request.args.get("kind") or "", request.args.get("need") or "", vr, atom_state=st, doc=CMED.doctor_load())
-    return jsonify(placement=p, atom=st, policy=CMED.conf("atom_policy"))
+    nst = CMED.newpc_busy() if str(request.args.get("newpc") or "").lower() in ("1", "true", "yes", "on") else dict(busy=False, why="새PC 바쁨은 묻지 않음 — ?newpc=1", asked=False)   # COUNCIL-1S — 새PC 작업자 바쁨(SSH 1회 · 실행 0)
+    p = CMED.place(request.args.get("kind") or "", request.args.get("need") or "", vr, atom_state=st, doc=CMED.doctor_load(),
+                   newpc_state=nst, wait=False)
+    return jsonify(placement=p, atom=st, policy=CMED.conf("atom_policy"), newpc=nst, newpc_policy=CMED.conf("newpc_policy"))
 
 
 @app.get("/recipes")
