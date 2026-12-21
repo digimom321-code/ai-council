@@ -1,5 +1,5 @@
 # kinds.yaml — AI 합의부 종류 틀(회차 5L · 2026-12-11 · 보고 _state/ROUND5L_20261211.md)
-# 기능 5가지(용도별 합의부): research(Research) · decision(Decision) · engineers(Engineers) · design(Design) · legal(Legal)
+# 용도별 합의부 종류와 기본 설정
 # 모드 M1~M9 의 뜻·기본값은 그대로 두고 그 위에 얹는다 — kind 를 주지 않으면 지금과 바이트 같은 동작.
 # kind 를 주면 이 파일의 기본값(모드 · 수준 · 좌석 · 기능)이 붙고 호출자 값이 이긴다(5J 품질 우선은 그 뒤에 그대로 붙는다).
 # 사용자 2026-12-11 03:41 「MCP 형태로 불러올때는 저 5가지 기능들중에서 작업중인 에이전트가 판단하여 어떤 기능을 가져다 쓸지 골라서 부르게끔」
@@ -7,7 +7,7 @@
 #     depth_default 기본 수준(review 빠름 · deep 심화 · intensive 심층) · seats 좌석 편성 · features 기능 기본값 · role 역할 지시문
 #     verifiers 검증기 · frame 결과 틀(종합 지시문) · screen 화면 칸 · cost 대략 소요·좌석 호출(통계 없을 때) · fallback 준비 중이면 대신 쓸 것
 schema_version: 1
-order: [research, decision, engineers, design, legal]
+order: [research, decision, engineers, design, legal, review]
 depth_ko:
   review: 빠름
   deep: 심화
@@ -106,6 +106,22 @@ kinds:
     verifiers: 같은 크기 캡처(Playwright+Edge) · 영상 = 장면 HTML 녹화 → 음성(edge-tts) → 받아쓰기(faster-whisper) 자막 → ffmpeg 합성 → 길이·해상도·오디오·빈 프레임·대본 일치 점검 · PPT = python-pptx → LibreOffice 쪽 그림 → 쪽 수·글상자 점검(회차 5Q) · 심사 5항(영상·PPT 는 + 움직임·리듬 / 양식 일관성·편집 가능성 = 6항 30점)(다른 회사 좌석 · 그림을 볼 수 있는 좌석만 — Perplexity 제외) · 실격 규칙(본뜸 지적 1건 · 위반은 심사 좌석 모두)
     screen: 브리프 입력 + 산출 꼴(SVG · HTML) + 점수 · 결과는 갤러리(/gallery/<run_id>)
     cost: 심화 약 8~15분 · 좌석 호출 출품 4 + 심사 3 + 결선 고침 2 + 결선 심사 3
+    fallback: ""
+  review:
+    name: 합의부 Review
+    status: ready
+    desc: 원고 심사 · 총평과 세부 수정사항, 원문 대조와 이견 확인
+    use_when: 논문·보고서의 주장과 근거, 분석 방법을 검토할 때
+    not_when: 모의재판과 소송 전략은 Legal, 출처 찾기는 Research
+    mode: M2
+    procedure: 분야 선택 → 호출 수와 전송 내용 미리보기 → 독립 심사 → 심층 반론 → 종합
+    depth_default: deep
+    seats: [claude, codex, gemini, pplx]
+    verifiers: 실제 문단 번호와 구절, 서로 다른 수정안, 출처 직접 확인
+    screen: 문단 입력과 분야 복수 선택 · 예비검토, 표준, 심층
+    cost: 간단 1회 · 표준 3회 · 심층 5회
+    role: ""
+    frame: ""
     fallback: ""
   legal:                  # 회차 5N(2026-12-11 — 보고 _state/ROUND5N_20261211.md) · 작업 스레드 council_legal.py
     name: 합의부 Legal

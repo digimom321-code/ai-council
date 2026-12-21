@@ -313,6 +313,10 @@
     }, '밝은·어두운 화면(시스템 따라감 → 밝게 → 어둡게)');
     if (opts.extraButtons) opts.extraButtons(bar);
     el.appendChild(bar);
+    if (v.review && window.CouncilReview) {
+      window.CouncilReview.render(el, v.review);
+      return;
+    }
 
     var wrap = document.createElement('div'); wrap.className = 'cr-wrap';
     var main = document.createElement('div'); main.className = 'cr-main';

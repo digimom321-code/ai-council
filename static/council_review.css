@@ -1,0 +1,120 @@
+/* Review uses the host palette when composing and the reader theme for results. */
+.ask.rkActive :is(#kdepth,.vfwrap,#level,#reviewer,#chips,.filebar,#threadbar,#kinfo,.tune-foot,#catline),
+.ask.rkActive .trow:is(.link,:not([id]),#tr-report-why), .ask.rkActive .trow .xs,
+.rkReviewStage :is(.qa,#internalbar,#internal,#lstage,#lrestore){display:none!important}
+.ask.rkActive .trow{grid-template-columns:100px minmax(0,1.6fr) minmax(0,1fr)}
+#rkPanel,#rkFoot,#rkPreview,.rkReport{line-height:1.65;overflow-wrap:anywhere;color:inherit}
+#rkPanel,#rkPreview{font-size:14px}
+#rkPanel{padding-top:4px}
+#rkPanel fieldset{min-width:0;padding:0;margin:10px 0 15px;border:none}
+#rkPanel legend,#rkPanel [for]{font-weight:650;padding:0 0 5px}
+#rkPanel input,#rkPreview input{accent-color:var(--navy)}
+.rkLine{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.rkLine h2,.rkLine h3,#rkPanel h2{font-weight:750;font-size:1.36em;line-height:1.5;margin:0}
+#rkPanel h2,#rkPreview h2{color:var(--navy-deep)}
+.rkDepth,#rkRoles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(218px,100%),1fr));gap:10px}
+.rkDepth label,.rkFields label,.rkPick{display:flex;align-items:center;gap:8px;cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:9px 13px}
+.rkDepth label:has(:checked),.rkFields label:has(:checked){background:#eef2f9;border-color:var(--navy);color:var(--navy-deep)}
+#rkPanel small,#rkNames,.rkNote,#rkCount,#rkPreview small{font-size:12.5px;color:var(--sub)}
+.rkDepth small,#rkPreview small{display:block}
+.rkFields{display:flex;flex-wrap:wrap;gap:6px}
+.rkFields label{padding:5px 11px;font-size:13px}
+.rkFields input,.rkDepth input,.rkAck input{margin:0}
+.rkAdvanced{padding:8px 0 14px;border-top:1px solid var(--line)}
+#rkPanel summary,#rkPreview summary,.rkReport summary{cursor:pointer;font-weight:600}
+#rkNames{margin-left:8px;font-weight:400}
+#rkRoles{margin:10px 0}
+#rkLimitBrief:not([hidden]){display:block;margin:6px 0}
+#rkRoles select{display:block;width:100%;margin-top:4px}
+#rkInstruction,.rkTools input,.rkTools select{font:inherit;min-width:0;padding:7px 10px;border:1px solid var(--line);border-radius:6px;color:inherit;background:transparent}
+#rkInstruction{width:100%;margin:4px 0 14px}
+#rkPanel .rkPick{position:relative;padding:4px 10px;color:var(--navy);font-size:13px}
+.rkPick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.rkPick:focus-within{outline:2px solid var(--navy)}
+#rkPanel .rkNote{margin:2px 0 8px}
+#rkIssue,.rkWarn{margin:6px 0;color:var(--err)}
+#rkCount{float:left;margin:4px 12px 0 0}
+#rkIssue{clear:both;padding-top:4px;font-size:14px}
+.ask.rkActive #q{min-height:162px}
+#rkPreview{width:min(720px,93vw);max-height:90vh;overflow:auto;background:white;color:var(--ink);border-radius:12px;border:1px solid var(--line);padding:22px;box-shadow:0 12px 50px #13214030}
+#rkPreview::backdrop{background:#1124407d}
+#rkPreview p{margin:8px 0}
+#rkPreview [data-rk-back]{font:inherit;color:var(--navy);background:none;border:1px solid var(--line);padding:4px 10px;border-radius:6px;cursor:pointer}
+#rkPreview #rkBegin:disabled{opacity:.55;cursor:not-allowed}
+.rkEstimate{display:flex;flex-wrap:wrap;justify-content:space-between;background:#edf2f8;color:var(--navy-deep);padding:9px 12px;border-radius:7px}
+.rkSteps details{border-top:1px solid var(--line);padding:10px 0}
+#rkPreview summary{font-weight:400}
+.rkSteps pre{font:13px/1.55 monospace;max-height:220px;overflow:auto;white-space:pre-wrap;padding:12px;background:var(--paper)}
+.rkAck,.rkActions{display:flex;align-items:baseline;gap:10px;padding-top:12px}
+.rkActions{justify-content:flex-end;align-items:center}
+.rkReviewStage #crprog{display:block;border-left:3px solid var(--gold);padding:10px 14px;background:#fff;color:var(--navy-deep);font-size:14px;font-weight:650}
+.rkReviewStage #verdict,.rkReviewStage #qstrip,.rkReviewStage #results,.rkReviewStage .viewbar{display:none!important}
+.rkReviewStage #tabstrip{display:none!important}
+.rkReviewStage #readv>.cr-bar{z-index:1}
+.rkReport{--line:var(--cr-line);font-size:var(--cr-fs);max-width:960px;margin:0 auto;padding:22px 24px 50px}
+.rkReport *{min-width:0}
+.rkReport p,.rkReport h3{margin:0}
+.rkReport h2,.rkReport h3{color:var(--cr-ink)}
+.rkReport h2{font-size:1.5em}
+.rkReport h3{font-size:1.16em;margin:1.3em 0 .6em;font-weight:700}
+.rkReport button{color:inherit;font:inherit;cursor:pointer}
+.rkReport .rkLine>span,.rkReport .rkTotal,.rkReport small,.rkReport .rkDisclaimer,.rkReport .rkEmpty{color:var(--cr-sub);font-size:.86em}
+.rkReport :is(.rkIntro,.rkPair p,.rkReason,.rkOpinion p){white-space:pre-wrap}
+.rkSummary{padding:0 0 18px;border-bottom:1px solid var(--cr-line)}
+.rkCaption{font-size:.84em;letter-spacing:.02em;font-weight:650;color:var(--cr-acc);margin:0 0 8px}
+.rkSummary .rkIntro{margin:12px 0;line-height:1.85;font-size:1.08em}
+.rkPriority{list-style:none;padding:0;margin:0 0 8px}
+.rkPriority button{display:flex;gap:15px;align-items:baseline;border:0;background:none;text-align:left;border-bottom:1px solid var(--cr-line);width:100%;padding:9px 4px}
+.rkPriority button:hover,.rkTools button[aria-pressed=true]{background:var(--cr-acc2);color:var(--cr-acc)}
+.rkPriority strong,.rkPriority small{flex-shrink:0;color:var(--cr-acc)}
+.rkPriority span{flex:1}
+.rkReport summary{font-size:.92em}
+.rkGroup,.rkItemHead,.rkTools,.rkTools>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rkGroup,.rkItemHead{padding:7px 0}
+.rkGroup>span:last-child,.rkItemHead span,.rkOpinion summary span{margin-left:auto;color:var(--cr-sub);font-size:.88em}
+.rkGroup>span:first-of-type{flex:1 1 180px}
+.rkGroup b,.rkItemHead b{color:var(--cr-acc);background:var(--cr-acc2);padding:2px 7px;font-size:.81em;border-radius:5px}
+.rkReport .rkRisk,.rkReport .rkCaution{color:var(--cr-warn);background:var(--cr-warnbg)}
+.rkReport .rkMatch{color:var(--cr-ok);background:var(--cr-zebra)}
+.rkReport .rkCaution{padding:8px 10px;margin-top:8px;font-size:.9em;border-radius:6px}
+.rkCompare{font-size:.86em;color:var(--cr-sub);margin-top:5px}
+.rkReport .rkJump{background:transparent;border:none;color:var(--cr-acc);text-decoration:underline;padding:3px}
+.rkOpinions{margin-top:18px;background:var(--cr-zebra);border-radius:8px;padding:11px 13px}
+.rkOpinion{margin:10px 4px 2px;padding:8px 0 0;border-top:1px solid var(--cr-line)}
+.rkOpinion p{margin-top:8px}
+.rkOpinion summary span{float:right}
+.rkReport .rkTotal{margin-top:1.15em}
+.rkTools{font-size:.85em;gap:7px;margin:0 0 12px}
+.rkTools>div{gap:5px;margin-right:auto}
+.rkTools button{padding:5px 9px;background:var(--cr-bg);border-radius:6px;border:1px solid var(--cr-line)}
+.rkTools :is(input,select){background:var(--cr-bg);padding:5px 8px;max-width:100%}
+.rkTools input{width:175px}
+.rkItem{border:1px solid var(--cr-line);border-radius:9px;padding:9px 16px 15px;margin:12px 0;break-inside:avoid;scroll-margin:60px}
+.rkItem:focus{outline:2px solid var(--cr-acc);outline-offset:2px}
+.rkPair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:4px 0 10px}
+.rkPair div{background:var(--cr-zebra);border-radius:6px;padding:9px 12px}
+.rkPair b,.rkReason strong{font-size:.86em;color:var(--cr-sub);margin-right:5px}
+.rkPair mark{color:var(--cr-ink);background:var(--cr-warnbg);border-bottom:2px solid var(--cr-warn)}
+.rkPair div+div mark{background:var(--cr-acc2);border-color:var(--cr-acc)}
+@media(max-width:680px){
+ .rkDepth,#rkRoles{grid-template-columns:1fr}
+ .rkDepth label{padding:7px 11px}
+ .rkDepth span{display:flex;gap:4px 10px;flex-wrap:wrap;align-items:baseline}
+ .rkDepth span b{min-width:65px}
+ .ask.rkActive .trow{grid-template-columns:1fr}
+ #rkNames{display:block;margin-left:0}
+ #rkCount{float:none;display:block}
+ #rkPreview,.rkReport{padding:14px}
+ .rkPair{grid-template-columns:1fr}
+ .rkPriority button{align-items:start;gap:7px}
+ .rkPriority small{display:none}
+ .rkTools input,.rkTools select{width:100%}
+ .rkReport p,.rkNote,.rkReport .rkPriority button{word-break:keep-all}
+ .rkItem{padding:7px 11px 12px}
+ .rkItemHead span{width:100%}
+}
+@media print{
+ .rkReport .rkItem[hidden]{display:block!important}
+ .rkTools,.rkReport .rkEmpty,.rkReport .rkTotal,.rkReviewStage #crprog{display:none!important}
+ .rkReport{max-width:none;padding:0}
+}

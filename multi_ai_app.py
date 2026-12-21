@@ -146,6 +146,7 @@ CM.bind(globals())
 import council_kinds as CK          # noqa: E402  회차 5L — 종류 틀·호출 판단표·선례집(언어모델 0)
 import council_eng as CE            # noqa: E402  회차 5M — Engineers·Design 전용 작업 스레드(kind 없으면 무관)
 import council_legal as CL          # noqa: E402  회차 5N — Legal 모의재판·가명화(kind 없으면 무관)
+import council_review_app as CREV
 import council_scores as CS         # noqa: E402  회차 5O — 좌석 성적표 · 편성 가중 · 사용량 인지 편성 · 잡음 폭(값 칸 · 끄면 무관)
 import council_models as CMOD       # noqa: E402  회차 5P — 좌석 모델 목록 현행화 · 출처 한 곳(비서 model_latest.json → models.yaml → 내장 표)
 import council_media as CMED        # noqa: E402  회차 5Q — 미디어 도구 점검 · 작업 기기 배치 · 영상·PPT 출품 · 레시피 원장(도구형 kind 아니면 무관)
@@ -1018,7 +1019,7 @@ def ask_claude(q, t, c=None):
     c = c or CFG["claude"]
     meta = _meta_begin()
     model = (c.get("model") or "").strip()
-    tool_args = _claude_tool_args(c)
+    tool_args = ["--tools", "", "--permission-mode", "dontAsk"] if c.get("_review_single") else _claude_tool_args(c)
     if c.get("_attach_dir"):                            # 회차 5J — 첨부 전문 파일 폴더(읽기만 · 쓰기 도구는 위 규칙 그대로 막힘)
         tool_args = tool_args + ["--add-dir", c["_attach_dir"]]
         meta["notes"].append("첨부 전문 파일 읽기 — --add-dir " + c["_attach_dir"])
@@ -1040,7 +1041,7 @@ def ask_claude(q, t, c=None):
     args = ["claude"] + (["--model", model] if model else []) + tool_args
     rc, o, e, n = run_cli(args + tail(), q, t, env=env, cwd=ws, detail=True, on_line=_claude_on_line)
     ok, out = _claude_result(rc, o, e, n, meta, want=model)
-    if ok or _stopped():
+    if ok or _stopped() or c.get('_review_single'):
         return ok, out
     why = (out or "") + "\n" + "\n".join(meta["warnings"])
     if model and CLAUDE_MODEL_ERR_RE.search(why):
@@ -1434,7 +1435,7 @@ def ask_codex(q, t, c=None):
         # 회차 5A(D-6N K6 이식) — 작업 폴더 없는 질문만 호출 = 읽기 전용을 명시한다(종전 = config.toml 의 샌드박스를 따름).
         #   작업 폴더가 있으면 위에서 workspace-write(4A 결정 12 — 쓰기는 질의별 작업 폴더로 한정)로 갔다.
         args += ["--sandbox", "read-only"]
-    if mode == "fast":
+    if mode == "fast" and not c.get("_review_single"):
         q = q.rstrip() + ("\n\n" if "\n" in q else " ") + CODEX_FAST_SUFFIX
         meta["notes"].append("빠른 답변 — 스킬 지시·플러그인·node_repl 끔 · 「서브에이전트 없이 바로 답하라」 지시")
     elif plug == "off":
@@ -1449,6 +1450,8 @@ def ask_codex(q, t, c=None):
         return ok, out, o, e
 
     ok, out, o, e = run(args)
+    if c.get("_review_single"):
+        return ok, out
     if not ok and not _stopped() and CODEX_APPROVE_CONFLICT_RE.search(e or "") and "--sandbox" in args:
         # 회차 5Q — 옵션 충돌(모델 탓 아님) — 같은 모델·노력으로 `--sandbox workspace-write` 만 빼고 다시(폴백 아님)
         _CODEX_APPROVE_ONLY["on"] = True
@@ -1805,7 +1808,7 @@ def ask_gemini_api(q, t, c=None):
         return True, "\n".join(p.get("text", "") for p in parts).strip()
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:400]
-        if e.code == 404:                       # 모델명이 틀린 경우 실제 목록을 보여준다
+        if e.code == 404 and not c.get("_review_single"):
             try:
                 lu = ("https://generativelanguage.googleapis.com/v1beta/models?key=" + key)
                 with urllib.request.urlopen(lu, timeout=30) as r:
@@ -1879,6 +1882,8 @@ def ask_gemini(q, t, c=None):
         return False, (body or f"[오류 rc={rc} {status}] {err[:2000]}".strip()), err
 
     ok, out, err = run(args)
+    if c.get("_review_single"):
+        return ok, out
     if not ok and _stopped():
         # 시간초과·「바로 답변」·「중지」 — effort·모델·가상 터미널 재시도를 하지 않는다(회차 4A). 옛 코드는 시간초과 뒤에도
         # effort 없이 한 번 더, 가상 터미널로 또 한 번 돌려 제한시간의 최대 3배를 썼다. 부분 답변은 호출부가 거둔다.
@@ -2146,9 +2151,17 @@ def _ask_pplx_body(q, t, c=None):
             meta["notes"].append("pwm api 꺼져 있음 → " + (ensure_pwm_api(port) or "켜져 있음"))
     before = pwm_usage() if local else None     # 쿼터 기록 — 실패해도 질의는 계속한다
 
-    msgs = _pplx_messages(q)
-    if len(msgs) > 1:
-        meta["notes"].append(f"긴 프롬프트 {len(q):,}자 — 전문은 system, 검색 시작 문장은 user 로 분리")
+    if local and c.get("_review_single"):
+        # The local adapter may use the final user message in a query URL.
+        # Keep it to the role label. Only the request body gets the text.
+        title, _, content = q.partition("\n")
+        msgs = [{"role": "system", "content": content}, {"role": "user", "content": title}]
+    elif c.get("_review_single"):
+        msgs = [{"role": "user", "content": q}]
+    else:
+        msgs = _pplx_messages(q)
+        if len(msgs) > 1:
+            meta["notes"].append(f"긴 프롬프트 {len(q):,}자 — 전문은 system, 검색 시작 문장은 user 로 분리")
 
     def call(with_opts):
         body = {"model": model, "messages": msgs}
@@ -2174,7 +2187,7 @@ def _ask_pplx_body(q, t, c=None):
             try:
                 d = call(True)
             except urllib.error.HTTPError as he:
-                if getattr(he, "code", 0) in (400, 404, 422):
+                if not c.get("_review_single") and getattr(he, "code", 0) in (400, 404, 422):
                     d = call(False)                 # 옵션 미지원 서버·모델 대비
                 else:
                     raise
@@ -2185,6 +2198,8 @@ def _ask_pplx_body(q, t, c=None):
                                "  ② 인증코드(6자리) 확인 — 메일 또는 계정 판매처 페이지\n"
                                f'  ③ "{PWM_EXE}" login --email <Perplexity 이메일> --code <인증코드>\n'
                                "  재로그인 뒤 화면 위쪽 「종료」를 누르고 MultiAI.bat 을 다시 실행해 pwm api 를 새로 띄우십시오.")
+            if c.get("_review_single"):
+                return True, txt  # Keep the JSON response separate from provider citations.
             urls = [x if isinstance(x, str) else (x.get("url") or x.get("link") or "")
                     for x in _pplx_citations(d)[:10]]
             urls = [u for u in urls if u]
@@ -2236,8 +2251,10 @@ def _ask_pplx_body(q, t, c=None):
         except Exception as e:
             return False, f"[API 오류] {e}"
 
+    if c.get("_review_single") and _stopped():
+        return False, "[중단]"
     ok, txt = attempt()
-    if not ok and "curl: (" in (txt or ""):
+    if not ok and not c.get("_review_single") and "curl: (" in (txt or ""):
         # pwm 이 Perplexity 로 보내는 단계의 일시 전송 오류(2026-09-29 실측: HTTP 500 "Failed to perform,
         # curl: (55)", 요청 0.1초 만에 실패 · 쿼터 미소모 98→98). pwm 도 Anthropic 경로에서는 curl 오류를
         # 재시도 대상으로 분류하지만(`_is_retryable_error`) OpenAI 경로에는 재시도가 없다 → 앱에서 1회.
@@ -2402,7 +2419,7 @@ def call_engine(key, prompt, t, cfg, job=None):
     m = getattr(_CALL, "meta", None)
     if m is not None and cur:
         m["account"] = cur
-    if ok or _stopped():
+    if ok or _stopped() or (cfg or {}).get("_review_single"):
         return ok, out
     mm = call_meta()
     hit = SWITCH_RE.search("\n".join([out or "", mm.get("quota") or ""] + list(mm.get("warnings") or [])))
@@ -3921,6 +3938,8 @@ PAGE = r"""<!DOCTYPE html>
 <script src="/static/vendor/purify.min.js"></script>
 <script src="/static/vendor/highlight.min.js"></script>
 <script src="/static/council_render.js"></script>
+<link rel="stylesheet" href="/static/council_review.css">
+<script src="/static/council_review.js"></script>
 <style>
 :root{
   --paper:#f4f4ef; --panel:#ffffff; --ink:#1d2433; --sub:#5b6270;
@@ -4193,6 +4212,7 @@ footer{margin-top:60px;font-size:11.5px;color:var(--sub);
       <button class="kb" data-k="engineers" type="button" title="합의부 Engineers — 격리 사본에서 고치기·짓기 · 기계 검증 · 익명 코드 리뷰 → 최적안 패치(원 저장소 쓰기 0)">Engineers</button>
       <button class="kb" data-k="design" type="button" title="합의부 Design — 시안 공모(출품 · 익명 전시 · 같은 크기 캡처 · 심사 · 결선) → 갤러리">Design</button>
       <button class="kb" data-k="legal" type="button" title="합의부 Legal — 모의재판(양쪽 대리인 · 재판부 3인 · 서면 공방 · 검증대장 · 판결 · 항소심 · 반복 분포 — 실제 승소 가능성 아님) · 실제 사건은 가명화(기본 켬)">Legal</button>
+      <button class="kb" data-k="review" type="button" title="합의부 Review · 원고 총평과 문단별 수정안, 일치와 이견 확인">Review</button>
       <button class="kb sel" data-k="" type="button" title="지금 동작 그대로 — 모드·수준·좌석을 직접 고른다">직접 설정</button>
       <span class="kseg" id="kdepth"><button data-d="review" type="button">빠름</button><button data-d="deep" type="button" class="sel">심화</button><button data-d="intensive" type="button">심층</button></span>
       <span id="kdec">되돌림 <select id="kd-rev"><option>예</option><option selected>비용 큼</option><option>아니오</option></select>
@@ -4214,7 +4234,10 @@ footer{margin-top:60px;font-size:11.5px;color:var(--sub);
       <button class="gear" id="kmore" type="button" title="좌석·모델·검토·제한시간">자세히 ▸</button>
       <div id="kinfo"></div>
     </div>
+    <div id="rkPanel" hidden></div>
     <textarea id="q" placeholder="질문을 입력하세요. 예) 선하증권의 물권적 효력에 관한 대법원 판례의 흐름을 정리해줘."></textarea>
+    <div id="rkFoot" hidden><span id="rkCount"></span><p id="rkIssue" hidden role="alert"></p></div>
+    <dialog id="rkPreview" aria-label="심사 전 확인"></dialog>
     <div class="controls">
       <span id="chips" class="k-adv"></span>
       <span class="spacer"></span>
@@ -4356,7 +4379,7 @@ async function showRead(id){
   const v=await CR.load(el,id,{onResynth:(rid,btn)=>{fetch('/api/resynth/'+rid,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
       .then(r=>r.json()).then(d=>{if(d.job){btn.textContent='다시 종합 중 — 새 run '+d.job;loadHistory();}else btn.textContent='실패: '+(d.error||'');});}});
   if(!v){document.body.classList.remove('hasread');applyRead(false);return;}
-  document.body.classList.add('hasread');applyRead(readPref()==='read');
+  document.body.classList.add('hasread');applyRead(!!v.review||readPref()==='read');
 }
 let SHOWN=null;  // 화면에 보이는 작업 id(끝난 뒤에도 — 「이어서 검증·보고서」·되물음 재질의용) · 회차 4A
 let BAD={},CXU=null,PQ=null,CLAR={};   // 실행 불가 모델 · Codex 주간 사용량 · Perplexity 잔량 · 되물음 선택
@@ -4468,7 +4491,19 @@ function activateTab(k){
   document.querySelectorAll('#results .card').forEach(c=>c.classList.toggle('active',c.id==='c-'+k));
 }
 
+function reviewSeatSettings(keys){
+  const out={};
+  for(const k of keys){
+    if(!SPEC[k])continue;
+    const ms=$('#t-'+k+'-msel');
+    const model=ms?.value===CUSTOM?($('#t-'+k+'-model')?.value||'').trim():ms?.value||'';
+    const effort=$('#t-'+k+'-'+SPEC[k].ef.field)?.value||'';
+    if(model||effort)out[k]={model,effort};
+  }
+  return out;
+}
 async function go(){
+  if(KIND==='review')return CouncilReview.ask(reviewSeatSettings,startStage);
   const q=$('#q').value.trim();const eng=selected();
   if(!q){$('#q').focus();return}
   if(!eng.length){alert('엔진을 하나 이상 선택하세요.');return}
@@ -4510,6 +4545,7 @@ async function go(){
 function startStage(id,eng,q,v,settings,warn){
   if(timer)clearInterval(timer);
   jobId=id;SHOWN=id;jobStart=Date.now();curEngines=eng;BADGE=settings||{};
+  $('#stage').classList.remove('rkReviewStage');
   document.body.classList.remove('readmode','hasread');$('#readv').innerHTML='';$('#crprog').innerHTML='';   // 회차 5K — 진행 중엔 좌석 카드
   $('#go').disabled=true;$('#go').textContent='심리 중…';
   $('#stop').style.display='inline-block';$('#stop').disabled=false;$('#stop').textContent='중지';
@@ -4569,7 +4605,27 @@ async function poll(){
   if(!jobId)return;
   const r=await fetch('/api/status/'+jobId);if(!r.ok)return;
   const j=await r.json();
+  if(j.id!==jobId)return;
   const live=j.live||{};
+  if(j.review_plan){
+    $('#crprog').textContent='합의부 Review · '+j.review_stage+' · 호출 '+j.review_calls+' / '+j.review_plan.calls+'회';
+
+    if(!j.done)return;
+    clearInterval(timer);jobId=null;
+    $('#go').disabled=false;$('#go').textContent='질의 개시';
+    $('#stop').style.display='none';$('#proceed').style.display='none';
+    $('#contbar').style.display='none';
+    CouncilReview.sync();
+    if(j.review){
+      CR.render($('#readv'),{run_id:j.id,review:j.review},{});
+      document.body.classList.add('hasread');applyRead(true);
+    }
+    if(j.error||!j.review){
+      $('#warnline').style.display='block';
+      $('#warnline').textContent=j.error||'심사 결과가 없습니다. 입력과 호출 기록을 확인하세요.';
+    }
+    loadHistory();return;
+  }
   if(window.CR)CR.progress($('#crprog'),j,crLabels());      // 회차 5K — 진행 띠(좌석 답 → 검증대장 → 반박·토의 → 종합)
   if(j.legal_stage){let ls=$('#lstage');if(!ls){const cp=$('#crprog');if(cp){cp.insertAdjacentHTML('afterend','<div id="lstage"></div>');ls=$('#lstage');}}
     if(ls)ls.textContent='모의재판 — '+j.legal_stage;}                                                  // 회차 5N — 진행 띠(단계 · 반복)
@@ -4614,7 +4670,7 @@ async function poll(){
     $('#wsout').style.display='block';
     $('#wsbody').innerHTML=wsTable(j.ws_files,j.ws);
   }
-  if(j.report_status&&j.report_status!=='idle'){
+  if(!j.review_plan&&j.report_status&&j.report_status!=='idle'){
     if(j.report_status==='running'){$('#rbody').textContent='재판장(Claude)이 최종보고서를 작성 중…';}
     else{$('#rbody').innerHTML=md(j.report_output);
          if(j.internal_output){$('#ireport').style.display='block';$('#ibody').innerHTML=md(j.internal_output);}
@@ -4929,7 +4985,7 @@ function applyVerifyUI(){
 }
 $('#verify').addEventListener('change',applyVerifyUI);
 function markTuner(){
-  const on=selected();
+  const on=KIND==='review'?[...document.querySelectorAll('#rkRoles select')].map(x=>x.value):selected();
   for(const k of Object.keys(SPEC)){
     const r=$('#tr-'+k);if(r)r.classList.toggle('off',!on.includes(k));
   }
@@ -5019,6 +5075,8 @@ function kindSet(k){
   a.classList.toggle('kind-engineers',k==='engineers');a.classList.toggle('kind-design',k==='design');   // 회차 5M
   a.classList.toggle('kind-legal',k==='legal');if(k==='legal')legalEst();                                 // 회차 5N
   document.querySelectorAll('#kindbar .kb').forEach(b=>b.classList.toggle('sel',b.dataset.k===k));
+  CouncilReview.toggle(k==='review',ENG);markTuner();
+  if(k==='review'){$('#kinfo').textContent='';return;}
   kindInfo();
 }
 async function kindInfo(){
@@ -5064,8 +5122,8 @@ async function loadHistory(){
       const mm=(e.mismatch||[]).includes(k);
       return esc(SEAT_KO[k]||k)+(st?'<small> '+esc(st)+'</small>':'')+(mm?'<span class="htag warn">지정≠실제</span>':'')
         +(k==='pplx'&&r.pplx_auto?'<span class="htag auto">자동 추가</span>':'');}).join(', ')||'—';
-    const LVK={review:'검토',deep:'심화',intensive:'심층'};
-    const notes=(r.kind?'<span class="htag">'+esc({research:'Research',decision:'Decision'}[r.kind]||r.kind)+'</span>':'')+(r.level?'<span class="htag">'+esc(LVK[r.level]||r.level)+(r.level==='intensive'&&e.rounds!=null?' · 바퀴 '+e.rounds+' · '+(e.converged?'수렴':'남은 쟁점 '+(e.left||0)):'')+'</span>':'')
+    const LVK=r.kind==='review'?{review:'간단',deep:'표준',intensive:'심층'}:{review:'검토',deep:'심화',intensive:'심층'};
+    const notes=(r.kind?'<span class="htag">'+esc({research:'Research',decision:'Decision',review:'Review'}[r.kind]||r.kind)+'</span>':'')+(r.level?'<span class="htag">'+esc(LVK[r.level]||r.level)+(r.kind!=='review'&&r.level==='intensive'&&e.rounds!=null?' · 바퀴 '+e.rounds+' · '+(e.converged?'수렴':'남은 쟁점 '+(e.left||0)):'')+'</span>':'')
       +(e.attach_n?'<span class="htag warn">첨부와 어긋남 '+e.attach_n+'</span>':'')
       +(r.notes||[]).map(n=>'<span class="htag">'+esc(n)+'</span>').join('')
       +((e.switch||[]).length?'<span class="htag warn" title="'+esc((e.switch||[]).join(' / '))+'">좌석 전환</span>':'')
@@ -5074,7 +5132,7 @@ async function loadHistory(){
       +(e.quality_first?'<span class="htag" title="MCP·검토 호출 품질 우선 기본값(심화 이상·반박 뒤·종합 xhigh)">품질 우선</span>':'')
       +(r.host?'<span class="htag" title="실행 기기">'+esc(r.host)+'</span>':'');   // 회차 5Q — 실행 기기(옛 기록은 칸 없음)
     const st=r.live?'진행 중':(e.state||'끝 기록 없음');
-    const rs=r.res,iss=rs&&rs.n?`이견 ${rs.n}<small>(채택 ${rs['채택']} · 기각 ${rs['기각']}${rs['보류']?' · 보류 '+rs['보류']:''} · 미정 ${rs['미정']})</small>`:'—';
+    const rs=r.res,iss=r.kind==='review'&&e.dispute_n!=null?'이견 '+Number(e.dispute_n):rs&&rs.n?`이견 ${rs.n}<small>(채택 ${rs['채택']} · 기각 ${rs['기각']}${rs['보류']?' · 보류 '+rs['보류']:''} · 미정 ${rs['미정']})</small>`:'—';
     const tr=document.createElement('tr');
     tr.innerHTML=`<td class="r">${hhmm(r.started_at||r.at)}</td><td>${esc(who)}</td><td>${esc(r.mode||'—')}</td>
       <td class="q" title="${esc(r.q||'')}">${esc(r.q||'')}${notes}</td><td>${seats}</td><td>${esc(st)}</td>
@@ -5085,6 +5143,10 @@ async function loadHistory(){
 function watchRun(r){
   if(jobId&&jobId!==r.run_id&&!confirm('지금 화면에서 보는 질의가 있습니다 — 이 질의 화면으로 바꿀까요?(그 질의는 계속 돕니다)'))return;
   startStage(r.run_id,r.seats||[],r.question_full||r.q||'',!!r.verify,{},'다른 곳('+(r.via||'모름')+')에서 부른 질의를 보고 있습니다 — 좌석 카드가 실시간으로 바뀝니다.');
+  if(r.kind==='review'){
+    $('#stage').classList.add('rkReviewStage');
+    $('#proceed').style.display='none';
+  }
   window.scrollTo(0,0);
 }
 async function openRun(id){
@@ -5149,6 +5211,8 @@ VIEW_PAGE = r"""<!DOCTYPE html>
 <script src="/static/vendor/purify.min.js"></script>
 <script src="/static/vendor/highlight.min.js"></script>
 <script src="/static/council_render.js"></script>
+<link rel="stylesheet" href="/static/council_review.css">
+<script src="/static/council_review.js"></script>
 <style>html,body{margin:0}body{padding:12px 16px}#v{min-height:60vh}</style>
 </head><body><div id="v" class="cr">불러오는 중…</div>
 <script>CR.load(document.getElementById('v'),'__RID__');document.body.style.background=getComputedStyle(document.getElementById('v')).backgroundColor;</script>
@@ -5308,9 +5372,32 @@ def api_config_set():
     return jsonify(ok=True)
 
 
+@app.post("/api/review/preview")
+def api_review_preview():
+    data = request.get_json(force=True, silent=True)
+    if not isinstance(data, dict) or CK.norm_kind(data.get("kind", "review")) != "review":
+        return jsonify(error="원고 심사 요청을 확인하세요."), 400
+    try:
+        return jsonify(CREV.prepare(data))
+    except (ValueError, TypeError) as exc:
+        return jsonify(error=str(exc) if isinstance(exc, ValueError) else "심사 설정 형식을 확인하세요."), 400
+
+
 @app.post("/api/ask")
 def api_ask():
     d = request.get_json(force=True) or {}
+    if not isinstance(d, dict):
+        return jsonify(error="질의 요청 형식을 확인하세요."), 400
+    _review_req = _review_plan = None
+    if CK.norm_kind(d.get("kind")) == "review":
+        try:
+            d, _review_req, _review_plan = CREV.prepare(d, confirm=True)
+        except (ValueError, TypeError) as exc:
+            return jsonify(error=str(exc) if isinstance(exc, ValueError) else "심사 설정 형식을 확인하세요."), 400
+    elif any(k.startswith("review_") for k in d):
+        return jsonify(error="원고 심사는 kind=review로 요청하세요."), 400
+    if d.get("parent") and (not isinstance(d["parent"], str) or (JOBS.get(d["parent"]) or {}).get("review_plan")):
+        return jsonify(error="앞선 심사를 자동 첨부하지 않습니다. 검토할 글을 직접 선택하세요."), 400
     # 회차 5L — 종류(kind): 종류 기본값(모드·수준·좌석·기능)을 호출자가 주지 않은 칸에만 · kind 없으면 d 그대로(바이트 같은 동작)
     try:
         d, _kinfo = CK.apply_kind(d)
@@ -5379,7 +5466,8 @@ def api_ask():
         seat_src[k] = src
     for k in eng:
         seat_src.setdefault(k, {"model": "기본값", "effort": "기본값"})
-    refresh_extra_env((jobcfg.get("claude") or {}).get("mcpdir", ""))
+    if not _review_req:
+        refresh_extra_env((jobcfg.get("claude") or {}).get("mcpdir", ""))
 
     ws_id = d.get("ws") or ""
     wsp = ws_path(ws_id)
@@ -5428,12 +5516,15 @@ def api_ask():
     JOBS[job_id]["level_src"] = "호출자" if mx.get("level") else "기본값"
     # 회차 5J(STEP 3) — MCP 로 부른 질의 + M3·M7·M9 = 품질 우선 기본값(호출자 값 우선 · 화면 M1·M2 는 그대로)
     _raw_f = d.get("features") if isinstance(d.get("features"), dict) else {}
-    JOBS[job_id]["quality_first"] = CM.apply_quality_first(JOBS[job_id], _raw_f, mx.get("level") or "", seat_src)
+    JOBS[job_id]["quality_first"] = {} if _review_req else CM.apply_quality_first(JOBS[job_id], _raw_f, mx.get("level") or "", seat_src)
     if JOBS[job_id]["quality_first"]:
         JOBS[job_id]["features_on"] = CM.features_snapshot(JOBS[job_id])
         JOBS[job_id]["settings"] = {k: settings_badge(k, jobcfg[k]) for k in eng}
-    _r5o_usage(JOBS[job_id], eng, jobcfg)                                 # 회차 5O(STEP 3) — 사용량 인지 편성(값 칸 · 기본 decision 만 · 끄면 칸 없음)
-    _r5p_models(JOBS[job_id], eng, jobcfg)                                # 회차 5P(STEP 1) — 모델 출처 1줄 · Gemini 기본이 사라진 판이면 출처 현행 명시(값 칸)
+    if _review_req:
+        CREV.attach(JOBS[job_id], _review_req, _review_plan)
+    else:
+        _r5o_usage(JOBS[job_id], eng, jobcfg)
+        _r5p_models(JOBS[job_id], eng, jobcfg)
     # 회차 5J(STEP 1·2) — 첨부 좌석 대체 · M3 문서 블록(미리 — council_ask 응답부터 부분 전달 경고) · Perplexity 받을 글 미리 재기
     JOBS[job_id]["_attach_subs"] = mx.get("attach_subs") or []
     if mx["mode"] == "M3" and CM.r5j_attach_on("M3"):
@@ -5448,7 +5539,7 @@ def api_ask():
     JOBS[job_id]["r5f_on"] = CM.r5f_snapshot(JOBS[job_id])
     JOBS[job_id]["r5g_on"] = CM.r5g_snapshot(JOBS[job_id])                # 회차 5G — 이 질의에서 켜진 5G 기능
     JOBS[job_id]["r5h_on"] = CM.r5h_snapshot(JOBS[job_id])                # 회차 5H — 표적 토의·결론 기호·바퀴 상한 전 닫음·보충 상한·M3 이유 칸
-    if CM.level_of(JOBS[job_id]) == "review":                            # 검토 — 좌석 시간 상한(설정 r5f.review.seat_sec)
+    if not _review_req and CM.level_of(JOBS[job_id]) == "review":
         JOBS[job_id]["timeout"] = min(JOBS[job_id]["timeout"], int(CM.r5f_conf("review").get("seat_sec") or 600))
     _eff = CM.feature_opt(JOBS[job_id], "report_effort")
     if _eff:
@@ -5470,7 +5561,7 @@ def api_ask():
          + (f" · 좌석별 지정 {json.dumps(mx['seat_cfg'], ensure_ascii=False)}" if mx["seat_cfg"] else "")
          + (f" · ChatGPT {jobcfg['codex'].get('mode') or 'fast'}" if "codex" in eng else "")
          + (f" · 수준 {CM.level_label(JOBS[job_id])}({JOBS[job_id]['level_src']})" if CM.level_of(JOBS[job_id]) else ""))
-    _cew = CE.worker_of(JOBS[job_id]) or CL.worker_of(JOBS[job_id])     # 회차 5M·5N — engineers·design·legal 모의재판 전용 작업 스레드(그 밖 None = 지금 그대로)
+    _cew = CREV.worker if _review_req else (CE.worker_of(JOBS[job_id]) or CL.worker_of(JOBS[job_id]))
     target = _cew or (CM.mode_worker if mx["mode"] in ("M3", "M9") else worker)
     threading.Thread(target=target, args=(JOBS[job_id],) if (_cew or mx["mode"] in ("M3", "M9")) else (job_id,),
                      daemon=True).start()
@@ -5479,6 +5570,7 @@ def api_ask():
         JOBS[job_id]["_usage_line"] = _ul
     return jsonify(job=job_id, settings=JOBS[job_id]["settings"], mode=mx["mode"],
                    **({"usage_line": _ul} if _ul else {}),
+                   **({"review_plan": JOBS[job_id]["review_plan"]} if _review_req else {}),
                    level=CM.level_of(JOBS[job_id]), level_ko=CM.level_label(JOBS[job_id]),
                    run_dir=JOBS[job_id].get("run_dir", ""), seats=eng,
                    pplx_auto=mx["pplx_auto"], excluded=mx["excluded"],
@@ -5684,6 +5776,8 @@ def _job_ctxs(job):
 def api_quick(job_id, key):
     """「바로 답변」(회차 4A · 범위 16) — 그 엔진만 지금까지 조사한 내용으로 답하게 한다(ⓐ 세션 재개 → ⓑ 세션 기록 → ⓒ 부분 텍스트)."""
     job = JOBS.get(job_id)
+    if job and job.get("review_plan"):
+        return jsonify(error="Review는 전송량과 호출 수를 확인한 새 요청으로 진행하세요."), 400
     if not job or key not in (job.get("engines") or []):
         return jsonify(error="없는 작업·엔진"), 404
     if job["results"][key]["status"] != "running":
@@ -5701,6 +5795,8 @@ def api_quick(job_id, key):
 def api_proceed(job_id):
     """「지금까지 온 답으로 검증 진행」 — 미완 엔진 모두에 바로 답변을 적용하고 ③ 이후로 넘어간다."""
     job = JOBS.get(job_id)
+    if job and job.get("review_plan"):
+        return jsonify(error="Review는 전송량과 호출 수를 확인한 새 요청으로 진행하세요."), 400
     if not job:
         return jsonify(error="없는 작업"), 404
     job["proceed"] = True
@@ -5735,6 +5831,8 @@ def api_cancel(job_id):
 def api_continue(job_id):
     """「이어서 검증·보고서」 — 중지한 질의의 부분 답변으로 ②~④ 진행."""
     job = JOBS.get(job_id)
+    if job and job.get("review_plan"):
+        return jsonify(error="Review는 전송량과 호출 수를 확인한 새 요청으로 진행하세요."), 400
     if not job:
         return jsonify(error="없는 작업"), 404
     if not (job.get("done") and job.get("stopped")):
@@ -5749,6 +5847,8 @@ def api_pplx_clarify(job_id):
        원 질의가 아직 ① 답변 단계면 같은 질의 안에서 다시 돌리고(검증대장에 함께 들어간다), 이미 넘어갔으면
        원 질의를 부모로 한 새 질의(Perplexity 1엔진)를 만든다."""
     job = JOBS.get(job_id)
+    if job and job.get("review_plan"):
+        return jsonify(error="Review는 전송량과 호출 수를 확인한 새 요청으로 진행하세요."), 400
     d = request.get_json(force=True) or {}
     if not job or "pplx" not in job.get("engines", []):
         return jsonify(error="Perplexity 좌석이 없는 작업"), 404
@@ -5843,6 +5943,8 @@ def api_status(job_id):
         out["seat_switch"] = [x.get("line", "") for x in job.get("seat_switch") or []]
         out["attach_partial_line"] = CM.attach_partial_line(job)       # 회차 5J — 첨부 부분 전달(없으면 빈 값)
         out["attach_partial"] = CM.attach_partial(job)
+        if job.get("review_plan"):
+            out.pop("cfg", None)
         return jsonify(out)
 
 
@@ -6185,6 +6287,8 @@ def start_followup(run_id, question, by=None):
             meta = json.load(fh)
     except (OSError, ValueError):
         raise ValueError("meta.json 없음 — 끝나지 않은 run")
+    if meta.get("review_plan"):
+        raise ValueError("Review는 앞선 심사 결과를 자동 전송하지 않습니다. 검토할 글을 다시 선택하세요.")
     try:
         pv = CM.view_payload(d)
     except Exception:

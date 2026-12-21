@@ -126,7 +126,44 @@ def parse_kv(text):
     return out
 
 
+def _review_options(a):
+    """Return Review-only options before any generic CLI path can send the text."""
+    options = {k: v for k, v in vars(a).items() if k.startswith("review_") and v is not None}
+    if a.kind.strip().lower() != "review":
+        if options:
+            raise ValueError("--review-* 옵션은 --kind review와 함께 쓰세요.")
+        return {}
+    preview = options.pop("review_preview", False)
+    if preview and (a.review_proof or a.review_confirmed):
+        raise ValueError("미리보기와 실행은 따로 요청하세요.")
+    if bool(a.review_proof) != bool(a.review_confirmed):
+        raise ValueError("심사를 시작하려면 --review-proof와 --review-confirmed가 모두 필요합니다.")
+    if a.review_engines is not None:
+        options["review_engines"] = [k.strip() for k in a.review_engines.split(",")]
+    if a.review_paragraphs is not None:
+        raw = sys.stdin.read() if a.review_paragraphs == "-" else a.review_paragraphs
+        try:
+            rows = json.loads(raw)
+        except ValueError as exc:
+            raise ValueError("문단은 JSON 배열로 지정하세요.") from exc
+        if not isinstance(rows, list):
+            raise ValueError("문단은 JSON 배열로 지정하세요.")
+        options["review_paragraphs"] = rows
+    if options.pop("review_stdin", False):
+        if a.question:
+            raise ValueError("표준 입력으로 원고를 받으면 -q는 비워 주세요.")
+        a.question = sys.stdin.read()
+    if a.files or a.folder or a.gate_reports:
+        raise ValueError("원고 심사에는 첨부 대신 -q, --review-stdin 또는 --review-paragraphs를 쓰세요.")
+    return options
+
+
 def cmd_ask(a):
+    try:
+        review_options = _review_options(a)
+    except ValueError as exc:
+        print(f"[실패] {exc}", file=sys.stderr)
+        return 2
     ok, why = ensure_app()
     if not ok:
         print(f"[실패] 합의부 앱 — {why}", file=sys.stderr)
@@ -178,6 +215,15 @@ def cmd_ask(a):
     if a.mode in ("M3", "M9"):
         if a.engines is None:
             body.pop("engines", None)           # 좌석은 규약(작성 회사 제외 2좌석)이 정한다
+    if kind.lower() == "review":
+        body.update(review_options)
+        if not a.review_confirmed:
+            st, plan = _http("POST", "/api/review/preview", body)
+            if st != 200 or not plan.get("proof"):
+                print(f"[실패] 심사 미리보기 {st} — {plan.get('error') or '서버 버전을 확인하세요.'}", file=sys.stderr)
+                return 1
+            print(json.dumps(plan, ensure_ascii=False, indent=1))
+            return 0
     st, d = _http("POST", "/api/ask", body)
     if st != 200 or not d.get("job"):
         print(f"[실패] /api/ask {st} — {d.get('error') or d}", file=sys.stderr)
@@ -370,7 +416,19 @@ def main(argv=None):
     p = sub.add_parser("ask", help="질의·검수 보내기")
     p.add_argument("--mode", default=None, type=str.upper, choices=[f"M{i}" for i in range(1, 10)],
                    help="모드(비우면 M1 · --kind 를 주면 종류 기본 모드)")
-    p.add_argument("--kind", default="", help="종류 — research(찾기) · decision(결정) · design(시안 공모 · 5M) · engineers(5M — 대상·검증 명령은 MCP·화면 칸으로) · legal(모의재판 · 5N — 칸은 --legal) · 비우면 직접 설정(--mode)")
+    p.add_argument("--kind", default="", help="종류 — review(원고 심사) · research(찾기) · decision(결정) · design(시안 공모 · 5M) · engineers(5M — 대상·검증 명령은 MCP·화면 칸으로) · legal(모의재판 · 5N — 칸은 --legal) · 비우면 직접 설정(--mode)")
+    p.add_argument("--review-preview", action="store_true", default=None, help="심사 전 확인만 합니다. Review의 기본 동작입니다.")
+    p.add_argument("--review-confirmed", action="store_true", default=None, help="전송문과 호출 수를 확인한 뒤 실행합니다.")
+    p.add_argument("--review-proof", help="미리보기에서 받은 proof")
+    p.add_argument("--review-depth", choices=("quick", "standard", "deep"))
+    p.add_argument("--review-field", dest="review_fields", action="append",
+                   choices=("general", "humanities", "law", "empirical", "science", "interdisciplinary"))
+    p.add_argument("--review-engines", help="단계별 엔진을 순서대로 쉼표로 구분합니다.")
+    p.add_argument("--review-limit", type=int, help="심사 호출 상한")
+    p.add_argument("--review-brief-limit", type=int, help="후속 검토에 넘길 심사자당 글자 수")
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--review-stdin", action="store_true", default=None, help="표준 입력의 원고를 심사합니다.")
+    source.add_argument("--review-paragraphs", help="문단 번호와 원문이 담긴 JSON 배열입니다. - 로 표준 입력을 받습니다.")
     p.add_argument("--legal", default="", help='(회차 5N · --kind legal) 칸 JSON — 예 {"form":"civil","side":"원고","repeats":3,"instance":"appeal"} · 비우면 민사·양쪽·반복 3·항소심·가명화 켬')
     p.add_argument("--kind-reason", default="", help="이 kind 를 고른 까닭 1줄(지난 기록에 남음)")
     p.add_argument("-q", "--question", default="")

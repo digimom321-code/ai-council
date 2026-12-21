@@ -14,7 +14,7 @@ import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KINDS_PATH = os.path.join(HERE, "kinds.yaml")
-KIND_ORDER = ("research", "decision", "engineers", "design", "legal")
+KIND_ORDER = ("research", "decision", "engineers", "design", "legal", "review")
 DEPTHS = ("review", "deep", "intensive")
 DEPTH_KO = {"review": "빠름", "deep": "심화", "intensive": "심층"}
 _KINDS = {"mtime": None, "data": None}
@@ -27,6 +27,7 @@ KIND_ALIAS = {
     "engineers": "engineers", "engineer": "engineers", "엔지니어": "engineers", "엔지니어스": "engineers",
     "design": "design", "디자인": "design", "설계": "design",
     "legal": "legal", "법률": "legal", "리걸": "legal",
+    "review": "review", "리뷰": "review", "원고심사": "review", "논문심사": "review",
 }
 DEPTH_ALIAS = {"review": "review", "빠름": "review", "검토": "review", "quick": "review", "fast": "review",
                "deep": "deep", "심화": "deep", "심화 검토": "deep", "보통": "deep", "정식": "deep",
@@ -60,6 +61,10 @@ DEFAULT_KINDS = {
                       use_when="소송·분쟁 사안의 약점·상대의 가장 센 공격·대응전략 · 서면 검토(legal_mode=review)",
                       not_when="판례·조문 찾기만(→ research) · 승소 가능성 수치(모의재판 분포는 실제 승소 가능성 아님)",
                       seats=["claude", "codex", "gemini", "pplx"], cost="반복 3·항소심 약 40~80분 · 좌석 호출 38", role="", frame="", fallback=""),
+        "review": dict(name="합의부 Review", status="ready", mode="M2", depth_default="deep",
+                       desc="원고 심사 · 총평과 세부 수정사항, 원문 대조와 이견 확인",
+                       use_when="논문·보고서의 주장과 근거, 방법을 검토할 때", not_when="소송 전략·서면 검토(→ legal)",
+                       seats=["claude", "codex", "gemini", "pplx"], cost="간단 1회 · 표준 3회 · 심층 5회", role="", frame="", fallback=""),
     },
 }
 
@@ -213,11 +218,13 @@ KIND_TABLE_PLAIN = ("종류 고르기(질의마다 kind 를 스스로 골라 적
                     "결과는 패치(원 저장소 쓰기 0) / design = 아이콘·카드뉴스 시안 공모 — 출품·익명 심사·결선 · 갤러리 / "
                     "legal = 모의재판(양쪽 대리인·재판부 3인·서면 공방·검증대장·판결·항소심 · 반복 분포 · 실제 승소 가능성 아님) — form(civil|criminal|admin)·side·repeats·instance · "
                     "실제 사건은 가명화 켬 그대로(기본) · legal_mode=review 면 서면 검토(M3·M7·M9 그대로) / "
+                    "review = 원고 심사 · 총평, 우선 확인, 이견, 문단별 수정안. 심사 미리보기와 확인 필요 / "
                     "kind 없이 mode 만 = 직접 설정(지금 동작 그대로). council_kinds 로 지금 쓸 수 있는지·최근 소요를 본다.")
 
 
 # ================================================================== 1-4 ⓔ 규칙 길잡이(kinds --suggest — 언어모델 0 · 참고용)
 _SUG = [
+    ("review", 6, r"(?:논문|원고|보고서|학술지) ?(?:을|를)? ?(?:심사|검토|리뷰)|심사 ?의견|peer review"),
     ("decision", 3, r"(?:어느 쪽|고를|골라|선택지|ⓐ|ⓑ|결정(?:해|할|이 필요|문)|정할|할지 말지|채택할지|택일|방안 (?:중|가운데)|권고안|판단 ?묶음|트레이드오프|되돌리)"),
     ("decision", 1, r"(?:할지|해야 하나|좋을까|낫나|나을까|맞나|타당한지)"),
     ("research", 3, r"(?:찾아|찾기|출처|근거(?:를|가)? ?(?:찾|있)|사건번호|판례|조문|서지|DOI|원문|확인해|사실인지|보도|통계|수치|언제|몇 ?(?:건|명|개)|누가)"),
@@ -302,6 +309,8 @@ def level_stats(index_rows, mode="M2", since_days=60):
 def estimate_line(kind, depth, index_rows):
     """화면 「부르기 전 예상」 1줄 — 종류 기록 → 없으면 같은 모드·수준 지난 run → 없으면 kinds.yaml cost."""
     depth = norm_depth(depth) or "deep"
+    if kind == "review":
+        return {"review": "간단 · 예비검토 1회", "deep": "표준 · 독립 2회와 종합 1회", "intensive": "심층 · 독립 3회, 반론과 종합 각 1회"}[depth]
     st = (kind_stats(index_rows).get(kind) or {}).get("by_level", {}).get(depth)
     if st and st.get("n"):
         return f"예상 — 이 종류·{DEPTH_KO[depth]} 지난 {st['n']}건 중앙 약 {max(1, round(st['sec_med'] / 60))}분"

@@ -374,6 +374,13 @@ def run_finish(job):
                     ws_write=bool(job.get("ws_write")), seat_switch=job.get("seat_switch") or [],
                     pplx_partial=((((job.get("results") or {}).get("pplx") or {}).get("meta") or {}).get("partial_input") or {}))
         meta["host"] = run_host()                      # 회차 5Q(1-2) — 실행 기기(여러 기기가 같은 Drive run 폴더에 쓴다)
+        if job.get("review_plan"):
+            meta["review_plan"] = job["review_plan"]
+            if "review" in job:
+                meta["review"] = job["review"]
+                # The seat transport status must not read as a manuscript verdict.
+                if meta["verdict"] != "FAIL":
+                    meta["verdict"] = "PENDING"
         meta.update(r5d_meta(job))
         meta.update(r5f_meta(job))
         if job.get("_r5q"):                            # 회차 5Q — 도구형 길(배치·작업자·레시피)을 탔을 때만 칸
@@ -382,6 +389,8 @@ def run_finish(job):
         meta.update(r5g_meta(job)); meta.update(r5h_meta(job)); meta.update(r5i_meta(job)); meta.update(r5k_meta(job)); meta.update(r5l_meta(job)); meta.update(_r5m_meta(job)); meta.update(_r5o_meta(job)); meta.update(_r5p_meta(job))   # 회차 5M(engineers·design·릴레이 미룸 — 그 밖 빈 dict) · 회차 5H — 표적 토의·선택지·상한 전 닫음·종합 노력·보충 길이·M3 이유 칸                      # 회차 5G — 결론 칸 수렴(합의·갈림 확정) · 쟁점 id 바꿈 · 미확인 값 단정 · M3 검수 종합 · 가볍게 적용 규칙                      # 회차 5F — 수준 · 토의 바퀴·수렴 · 검증대장(가볍게) · 늦은 좌석 합류 · 첨부 대조 · 시각                      # 회차 5D — 켜진 기능 · 반박 · 늦은 좌석 · 근거 대조표 · 첨부 캐시 · 종합 모델·노력
         if job.get("post_5c"):
             meta["note"] = "M4~M8 — M2 경로에 역할 지시문을 넣어 돌림 · 전용 후처리 5C"
+        if meta.get("review"):
+            meta["dispute_n"] = len(meta["review"]["disagreement"])
         write_atomic(os.path.join(d, "meta.json"), json.dumps(meta, ensure_ascii=False, indent=1))
         try:
             lp = os.path.join(os.path.dirname(os.path.normpath(d)), os.pardir, "ledger_rows.jsonl")
@@ -398,6 +407,8 @@ def run_finish(job):
         index_end(job, meta)
     except Exception as e:
         job["run_note"] = f"run 폴더 기록 실패({type(e).__name__}: {e})"
+        if job.get("review_plan"):
+            job["error"] = "심사 기록을 저장하지 못했습니다. 화면에서 의견을 확인하세요."
     return job.get("run_note", "")
 
 
@@ -552,7 +563,11 @@ def index_end(job, meta=None):
                mismatch=[k for k, v in seats.items() if v.get("match") == "불일치"],
                issues_n=meta.get("issues_n", 0), report=bool(meta.get("end_state") == "outputs_ready"),
                verdict=meta.get("verdict", ""))
-    if job.get("seat_switch"):                      # 회차 5C(B4) — 「⚠ 좌석 전환 — 좌석 앞 → 뒤 · 이유 · 시각」
+    if meta.get("review"):
+        row["review_count"] = len(meta["review"]["items"])
+        if not meta["review"]["complete"] and state == "끝":
+            row["state"] = "부분 결과"
+    if job.get("seat_switch"):
         row["switch"] = [x.get("line", "") for x in job["seat_switch"]]
     if meta.get("pplx_partial"):
         row["pplx_partial"] = meta["pplx_partial"].get("line", "")
@@ -940,6 +955,8 @@ def result_payload(job_id, job=None, cfg=None):
                 m3_synth=meta.get("m3_synth") or {}, light_rule=meta.get("light_rule") or {},
                 r5h=meta.get("r5h") or {}, targeted=meta.get("targeted") or [], capped=meta.get("capped") or [],    # 회차 5H
                 m3_reason=meta.get("m3_reason") or {}, synth_effort=meta.get("synth_effort") or "",
+                **{k: (job or {}).get(k, meta.get(k)) for k in ("review", "review_plan")
+                   if k in (job or {}) or k in meta},
                 **_r5j_payload(job, meta),                                                                   # 회차 5J
                 **_r5i_payload(job, meta),                                                                   # 회차 5I
                 **_r5k_payload(d, meta, done),                                                               # 회차 5K
@@ -958,8 +975,9 @@ def _r5k_payload(d, meta, done):
         return dict(result_head={}, result_head_md="", decide_now=[], dispute_counts=None, dispute_label="", export={}, late_answers=[],
                     resynth={}, work_files=[], r5k_err=f"{type(e).__name__}")
     rid = meta.get("run_id") or os.path.basename(d).rsplit("_", 1)[-1]
-    dc = dispute_counts(hd["states"])
-    return dict(result_head=hs, result_head_md=head_md(hs), decide_now=hs["decide"], dispute_counts=dc, dispute_label=dispute_label(dc),
+    dc = hs["agree"]["counts"] if meta.get("review") else dispute_counts(hd["states"])
+    label = hs["agree"]["line"] if meta.get("review") else dispute_label(dc)
+    return dict(result_head=hs, result_head_md=head_md(hs), decide_now=hs["decide"], dispute_counts=dc, dispute_label=label,
                 export={"md": f"/api/export/{rid}?fmt=md", "txt": f"/api/export/{rid}?fmt=txt", "view": f"/view/{rid}"},
                 late_answers=[k for k, v in hd["late"].items() if v.get("ok")], resynth=hd["resynth"] or {},
                 work_files=(hd["work"] or {}).get("files") or [])
@@ -6486,6 +6504,8 @@ def resynth_plan(run_dir):
             meta = json.load(fh)
     except (OSError, ValueError):
         raise ValueError("meta.json 없음 — 끝나지 않은 run")
+    if meta.get("review_plan"):
+        raise ValueError("원고 심사는 새로 미리보기를 확인해야 합니다.")
     try:
         with open(os.path.join(run_dir, "question.md"), encoding="utf-8") as fh:
             qt = fh.read()
@@ -7001,6 +7021,8 @@ def _warn_lines(hd):
 def head_struct(hd):
     """결과 머리 구조(화면·API·MCP 공용) — verdict · verdict_line · conclusion · agree · decide · warns."""
     meta = hd["meta"]
+    if meta.get("review"):
+        return A("CREV").result_head(meta)
     c = r5k_conf("result_head")
     seats = hd["seats"]
     ok_n = sum(1 for v in seats.values() if v.get("status") in ("PASS", "WARN"))
@@ -7068,7 +7090,7 @@ def head_md(hs):
 
 def r5k_finalize(job, run_dir):
     """run_finish 끝(meta.json 뒤) — 작업 파일 복사 · final.md 앞에 결과 머리(기계 조립)를 붙임 · 원 종합 본문은 그대로(머리 끝 표지로 가른다)."""
-    if not run_dir:
+    if not run_dir or job.get("review_plan"):
         return {}
     info = {}
     try:
@@ -7107,6 +7129,8 @@ def _body_wo_title(b):
 def export_md(run_dir, appendix=True):
     """내보내기(.md·.txt) = 결과 머리 + 질문 + 종합보고서 본문 전문 + 좌석 간 이견 + (부록) 좌석 답 전문 · 검증대장 · 검증 행 · 작업 파일."""
     hd = head_data(run_dir)
+    if hd["meta"].get("review"):
+        return hd["body"].rstrip()+"\n"
     hs = head_struct(hd)
     wl = hd["work"]
     L = [f"# 합의부 결과 — {os.path.basename(run_dir)}", "", head_md(hs), "## 질문", "", _q_body(run_dir), "",
@@ -7145,6 +7169,8 @@ def export_md(run_dir, appendix=True):
 def export_txt(run_dir):
     """.txt — 마크다운 표지만 덜어 낸 같은 글(내용 동일)."""
     t = export_md(run_dir)
+    if t.startswith("# 합의부 Review\n"):
+        return A("CREV").as_text(t)
     t = re.sub(r"^#{1,4}\s*", "", t, flags=re.M)
     t = re.sub(r"\*\*", "", t)
     return re.sub(r"^\|[\s:\-|]+\|\s*$\n", "", t, flags=re.M)
@@ -7193,9 +7219,10 @@ def view_payload(run_dir):
             urls.setdefault(m.group(2).rstrip(".,"), _LEDGER_GRADE.get(g.group(1).replace(" ", ""), "PENDING") + "|" + m.group(1))
     ds = [s for s in hd["states"] if (s.get("kind") or issue_kind_of(s)) == "seat_dispute"]
     return dict(run_id=meta.get("run_id") or os.path.basename(run_dir).rsplit("_", 1)[-1], folder=os.path.basename(run_dir),
+                **({"review": meta["review"]} if meta.get("review") else {}),
                 head=hs, head_md=head_md(hs), body_md=rel_links(_body_wo_title(hd["body"]).strip(), wl), question=_q_body(run_dir),
                 seats=seats, verify_md=(hd["verify"] or "").replace("# 검증대장\n\n", "", 1), disputes=ds, verify_rows=vrows,
-                dispute_counts=dispute_counts(hd["states"]), work=(wl or {}).get("files") or [], url_states=urls,
+                dispute_counts=hs["agree"].get("counts") if meta.get("review") else dispute_counts(hd["states"]), work=(wl or {}).get("files") or [], url_states=urls,
                 late=[k for k, v in (hd["late"] or {}).items() if v.get("ok")], resynth=hd["resynth"] or {},
                 mode=meta.get("mode", ""), verdict=meta.get("verdict", ""), level=meta.get("level", ""),
                 timing=meta.get("timing") or {}, stages=meta.get("stages") or [],

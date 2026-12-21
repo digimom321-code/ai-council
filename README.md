@@ -2,18 +2,18 @@
 
 질문 하나를 **Claude · ChatGPT(Codex) · Gemini(Antigravity) · Perplexity** 에 동시에 보내고, 좌석별 답을 맞대어
 검증대장 → 반박 → 종합보고서까지 한 번에 만드는 데스크톱 웹앱입니다. 법률 리서치용으로 시작해 판례 사건번호를
-법제처 공식 자료로 대조하는 기능이 들어 있고, 용도에 따라 **다섯 가지 기능** — Research(리서치) · Decision(의사결정) · Engineers(코드·영상·3D) ·
-Design(디자인 공모) · Legal(모의재판) — 중 하나를 골라 부릅니다.
+법제처 공식 자료로 대조하는 기능이 들어 있습니다. 용도에 따라 **여섯 가지 기능**인 Research(리서치), Decision(의사결정),
+Engineers(코드·영상·3D), Design(디자인 공모), Legal(모의재판), [Review(원고 심사)](docs/Review.md) 중 하나를 고릅니다.
 
 > *English summary* — A local web app that asks four AI CLIs the same question in parallel, cross-checks their
 > answers (claims ledger → rebuttal → synthesis), verifies Korean case citations against official sources, and
-> returns one report. Runs on your own machine with your own CLI logins; can also run as a small server for your
-> other devices. Five functions: **Research**, **Decision**, **Engineers**, **Design**, **Legal** (mock trial).
+> returns one report. It runs locally with your own CLI logins and can serve your other devices.
+> Choose **Research**, **Decision**, **Engineers**, **Design**, **Legal** (mock trial), or **Review** (manuscript feedback).
 
 - 좌석 답은 **단서**입니다. 확정은 원출처로 대조하십시오.
 - 각 엔진은 **사용자 본인의 CLI 로그인·구독**으로 돕니다. 각 서비스의 이용약관을 따르는 것은 사용자의 몫입니다.
 
-## 기능 5가지 — 용도별 합의부
+## 용도별 합의부 6가지
 
 화면 맨 위 종류 띠에서 고르거나, 명령줄·MCP 로 부를 때 `kind` 로 고릅니다. 종류를 주지 않으면 「직접 설정」(모드 M1~M9 를 직접 고름)으로 돕니다.
 
@@ -24,18 +24,19 @@ Design(디자인 공모) · Legal(모의재판) — 중 하나를 골라 부릅�
 | 3 | **합의부 Engineers** | `engineers` | 고치기·짓기 — 좌석마다 격리 사본에서 실제로 고치고, 기계가 검증 명령을 돌리고, 다른 회사 좌석이 이름 가린 패치를 리뷰 → 최적안 패치 · 영상·3D·시뮬도 | `council_eng.py` · (영상·3D·시뮬) `council_media.py` · `tools/` | (영상·3D·시뮬만) `requirements-media.txt` · ffmpeg · Blender |
 | 4 | **합의부 Design** | `design` | 디자인 공모 — 좌석마다 출품(SVG·HTML·영상·PPT) → 익명 전시 → 심사 → 결선 → 최우수작 | `council_eng.py` · (영상·PPT) `council_media.py` | (영상·PPT만) `requirements-media.txt` · ffmpeg · LibreOffice |
 | 5 | **합의부 Legal** | `legal` | 모의재판 — 좌석들이 양쪽 대리인과 재판부를 나눠 맡아 쟁점 정리 → 서면 공방 → 증명책임 → 판결(다수결 아님) → 항소심, 반복해 최선의 대응전략 · 서면 검토 · 가명화 | `council_legal.py` | 없음 |
+| 6 | **[합의부 Review](docs/Review.md)** | `review` | 원고 총평, 문단별 수정 전후와 이유, 심사자 간 이견을 구분합니다. 분야를 함께 고르고 1회, 3회, 5회 중 선택해 전송 전에 확인합니다. | `council_review.py` · `council_review_app.py` | 없음 |
 
-종류별 역할 지시문·좌석 편성·절차·결과 틀은 [`kinds.yaml`](kinds.yaml), 단계 켬/끔 같은 값은 [`protocol.yaml`](protocol.yaml) 에 있습니다.
+종류별 설정은 [`kinds.yaml`](kinds.yaml), 공통 절차의 설정은 [`protocol.yaml`](protocol.yaml)에 있습니다. 원고 심사의 단계와 분량은 [Review 사용법](docs/Review.md)에서 확인하세요.
 
 ## 저장소 구성
 
-다섯 기능은 저장소 하나에 함께 들어 있습니다. 공통 바탕(core) 위에 기능별 파일이 붙고, 영상·PPT·3D 처럼 무거운 도구는
+여섯 기능은 저장소 하나에 함께 들어 있습니다. 공통 바탕(core) 위에 기능별 파일이 붙고, 영상·PPT·3D 처럼 무거운 도구는
 그 기능을 쓸 때만 따로 깝니다. 도구가 없는 기기에서는 해당 출품만 「도구 없음」으로 안내하고 나머지는 그대로 돕니다.
 
 | 묶음 | 파일 |
 |---|---|
 | 공통 바탕(core) | `multi_ai_app.py`(앱·화면) · `council_modes.py`(규약 M1~M9 · 검증대장 · 종합) · `council_kinds.py`(종류 틀) · `council_models.py` · `council_scores.py` · `council_dates.py` · `council_iso.py` · `multiai_settings.py` · `protocol.yaml` · `kinds.yaml` · `seats.yaml` · `static/` |
-| 기능별 | Engineers·Design `council_eng.py` · Legal `council_legal.py` · 영상·PPT·3D 도구 `council_media.py`·`tools/` |
+| 기능별 | Engineers·Design `council_eng.py` · Legal `council_legal.py` · Review `council_review.py`·`council_review_app.py` · 영상·PPT·3D 도구 `council_media.py`·`tools/` |
 | 부르는 길 | 화면(브라우저) · 명령줄 `council.py` · MCP `mcp/council_mcp.py` — 아래 「MCP」 절 |
 
 새 기능도 같은 꼴(`council_<이름>.py` + `kinds.yaml` 한 칸 + `protocol.yaml` 값 칸)로 붙입니다.
@@ -106,14 +107,14 @@ python council.py result <id>
 
 ## MCP (Claude Code 등)
 
-MCP 는 기능이 아니라 **부르는 길**입니다. 작업 중인 에이전트(Claude Code 등)가 합의부를 도구로 불러 쓰고,
-다섯 기능 중 무엇을 쓸지는 그 에이전트가 판단해 `kind` 와 고른 까닭(`kind_reason`)을 적어 부릅니다.
+에이전트가 MCP 도구를 통해 합의부를 호출할 수 있습니다. `kind`에 여섯 기능 중 하나를 지정하고 `kind_reason`에 고른 이유를 적습니다.
+`kind=review`로 요청하면 첫 응답은 미리보기입니다. [전송문과 호출 수를 확인한 후](docs/Review.md) 실행합니다.
 
 ```powershell
 claude mcp add --scope user council -- python -X utf8 <저장소>/mcp/council_mcp.py
 ```
 
-도구: `council_ask`(보내고 곧바로 run_id) · `council_status` · `council_result` · `council_resolve`(채택·기각 기록) · `council_resynth`(종합 다시) · `council_kinds`(종류 고르기 표).
+지원 도구는 `council_ask`, `council_status`, `council_result`, `council_resolve`, `council_resynth`, `council_kinds`입니다.
 원격 모드 기기는 `-e MULTIAI_BASE=<서버 주소>` 를 더하거나 `settings.json` 에 `mode: remote` 를 둡니다.
 
 ## 모드 (protocol.yaml)
@@ -124,6 +125,8 @@ M1 빠른 질의 · M2 종합 보고 · M3 교차 검수 · M4 근거 사냥 · 
 
 ```powershell
 python -X utf8 -B tests/test_r5q.py      # 격리 스위치 켬 · 가짜 좌석 · 실제 엔진 호출 0 (R5Q_QUICK=1 이면 앞 회차 사슬 생략)
+python -X utf8 -B tests/test_review.py   # 모의 원고 심사와 앱·명령줄·MCP 연동
+python -X utf8 -B tests/test_review_ui.py  # 선택 사항으로 Playwright와 Chromium이 필요합니다.
 ```
 
 ## 보안·개인정보

@@ -479,7 +479,8 @@ check("⑥ 맞지 않는 diff 는 여전히 거절 · 사유에 -p1 오류 먼�
 
 # ═════════════════════════════════ ⑦ 입구 ═════════════════════════════════
 st_k = {x["kind"]: x["status"] for x in CK.kind_list()}
-check("⑦ council_kinds — legal 됨(5종 모두 됨)", st_k == dict(research="ready", decision="ready", engineers="ready", design="ready", legal="ready"), st_k)
+check("⑦ council_kinds — Legal과 Review 등 6종 모두 준비됨",
+      st_k == dict(research="ready", decision="ready", engineers="ready", design="ready", legal="ready", review="ready"), st_k)
 inf = CK.apply_kind({"question": "x", "kind": "legal"})[1]
 check("⑦ apply_kind legal — kind_used=legal · 안내 없음 · M2", inf["kind_used"] == "legal" and not inf["note"], inf)
 sg = CK.suggest("이 사건 소송 전략과 요건사실 — 원고 대리인으로 모의재판")

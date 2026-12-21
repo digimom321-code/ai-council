@@ -489,8 +489,8 @@ names = [t["name"] for t in mc.TOOLS]
 check("② MCP 도구 council_kinds(목록 끝 · 처리기) · 앞 5개 차례 그대로", names[:5] == ["council_ask", "council_status", "council_result", "council_resolve",
                                                                                "council_resynth"] and names[-1] == "council_kinds" and "council_kinds" in mc.HANDLERS, names)
 ask_t = next(t for t in mc.TOOLS if t["name"] == "council_ask")
-check("② council_ask 설명 = 종류 고르기 표 + 「질의마다 kind 를 스스로 골라」 · 칸 kind(enum 5) · kind_reason",
-      "질의마다 kind 를 스스로 골라" in ask_t["description"] and ask_t["inputSchema"]["properties"]["kind"]["enum"] == list(mc.KINDS)
+check("② council_ask 설명 = 종류 고르기 표 + 「질의마다 kind 를 스스로 골라」 · 칸 kind(enum 6) · kind_reason",
+      "질의마다 kind 를 스스로 골라" in ask_t["description"] and ask_t["inputSchema"]["properties"]["kind"]["enum"] == list(mc.KINDS) and len(mc.KINDS) == 6
       and "kind_reason" in ask_t["inputSchema"]["properties"])
 kd = mc.tool_kinds(dict(question="판례 사건번호를 찾아줘", decide=dict(reversible="예", scope="파일 1", stakes="낮음")))
 check("② council_kinds — 목록(쓸 수 있는지) · 통계 · 깊이 · suggest 후보 · decide 판단", [x["kind"] for x in kd["kinds"]] == list(CK.KIND_ORDER)

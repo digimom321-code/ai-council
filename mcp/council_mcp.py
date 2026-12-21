@@ -76,8 +76,10 @@ _SEATCFG_SCHEMA = {
 _CALLER_SCHEMA = {"type": "object", "description": "부른 곳 {track, round, window} — 지난 기록에 남는다(기기 이름은 자동)",
                   "properties": {"track": {"type": "string"}, "round": {"type": "string"}, "window": {"type": "string"}}}
 # 회차 5L — 종류 고르기 표(이 파일만 다른 기기로 옮겨도 보이게 글로 둔다 · 정본 = 앱 kinds.yaml · council_kinds 도구가 서버 값을 준다)
-KINDS = ("research", "decision", "engineers", "design", "legal")
+KINDS = ("research", "decision", "engineers", "design", "legal", "review")
 KIND_GUIDE = ("[종류 고르기 — 질의마다 kind 를 스스로 골라 적고 kind_reason 에 고른 까닭 1줄] "
+              "review(합의부 Review)는 원고 총평과 문단별 수정안, 일치와 이견을 구분한다. 첫 호출은 미리보기로만 쓴다. "
+              "전송할 원문과 역할, 호출 수를 사용자에게 보여주고 명시적으로 확인한 뒤 같은 요청에 review_proof와 review_confirmed=true를 더한다. "
               "research(합의부 Research) = 사실·출처·판례·조문·서지를 찾거나 확인 · 혼자 찾다 막혔을 때 — 좌석마다 출처 + 「못 찾음」 구획 → "
               "(features.relay=true 일 때만 막힘 릴레이 — 다른 좌석이 다른 길로 찾음 · 기본 끔) → 기계 검증 → 결론·근거·미확인 / "
               "decision(합의부 Decision) = 되돌리기 어렵거나 여러 창·과제에 걸친 선택 — 먼저 council_kinds(decide={…}) 호출 판단표로 "
@@ -120,9 +122,23 @@ TOOLS = [
                 "question": {"type": "string", "description": "질문(M3·M9 는 검수 기준 — 비워도 됨)"},
                 "mode": {"type": "string", "enum": [f"M{i}" for i in range(1, 10)], "default": "M1"},
                 "kind": {"type": "string", "enum": list(KINDS),
-                         "description": "(회차 5L·5M) 종류 — research 찾기 · decision 결정 · engineers 고치기·짓기(패치) · design 시안 공모 · legal 준비 중. 주면 종류 기본값(모드·수준·좌석·기능)이 "
+                         "description": "(회차 5L·5M) 종류 — research 찾기 · decision 결정 · engineers 고치기·짓기(패치) · design 시안 공모 · legal 모의재판 · review 원고 심사. 주면 종류 기본값(모드·수준·좌석·기능)이 "
                                         "붙고 준 칸이 이긴다 · 비우면 mode 그대로(직접 설정)"},
                 "kind_reason": {"type": "string", "description": "(회차 5L) 이 kind 를 고른 까닭 1줄 — 지난 기록·meta 에 남는다"},
+                "review_preview": {"type": "boolean", "description": "원고 심사 미리보기만 합니다. 엔진 호출은 없습니다."},
+                "review_depth": {"type": "string", "enum": ["quick", "standard", "deep"],
+                                 "description": "간단 1회, 표준 3회, 심층 5회"},
+                "review_fields": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "string",
+                                  "enum": ["general", "humanities", "law", "empirical", "science", "interdisciplinary"]}},
+                "review_paragraphs": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"type": "object",
+                     "required": ["paragraph", "text"], "additionalProperties": False, "properties": {
+                         "paragraph": {"type": "integer", "minimum": 1}, "text": {"type": "string"}}},
+                     "description": "문단 번호 오름차순으로 원문 3만 자까지 지정합니다. question은 별도 요청입니다."},
+                "review_engines": {"type": "array", "items": {"type": "string", "enum": ALL_ENGINES}},
+                "review_limit": {"type": "integer", "minimum": 1},
+                "review_brief_limit": {"type": "integer", "minimum": 2400, "maximum": 13024},
+                "review_proof": {"type": "string", "description": "미리보기의 proof"},
+                "review_confirmed": {"type": "boolean", "description": "사용자가 보고 확인했을 때에만 true"},
                 "files": {"type": "array", "items": {"type": "string"},
                           "description": "입력 파일 절대경로(읽기만 · 서버 기준 경로 — 원격 모드에서는 서버에서 보이는 경로)"},
                 "folder": {"type": "string", "description": "입력 폴더(M3·M9)"},
@@ -339,6 +355,16 @@ def _bundle_zip(paths):
 
 
 def tool_ask(a):
+    review = str(a.get("kind") or "").strip().lower() == "review"
+    if not review and any(k.startswith("review_") for k in a):
+        raise ValueError("원고 심사 옵션은 kind=review로 지정하세요.")
+    if review:
+        if any(a.get(k) for k in ("bundle_paths", "files", "folder", "gate_reports", "bundle", "ws", "parent")):
+            raise ValueError("원고 심사는 첨부 없이 question 또는 review_paragraphs로 요청하세요.")
+        if a.get("review_preview") and (a.get("review_proof") or a.get("review_confirmed")):
+            raise ValueError("미리보기와 실행은 따로 요청하세요.")
+        if bool(a.get("review_proof")) != (a.get("review_confirmed") is True):
+            raise ValueError("심사 시작 전 review_proof와 review_confirmed를 확인하세요.")
     _ensure()
     body = {k: a[k] for k in ("question", "files", "folder", "seat_cfg", "author_company",
                               "exclude_reason", "timeout", "limits", "features", "level") if a.get(k) not in (None, "", [], {})}
@@ -369,6 +395,17 @@ def tool_ask(a):
             body["engines"] = list(ALL_ENGINES)
     body["via"] = "MCP"
     body["caller"] = _caller(a)
+    if review:
+        for key in ("review_fields", "review_depth", "review_paragraphs", "review_engines", "review_limit",
+                    "review_brief_limit", "review_proof", "review_confirmed"):
+            if key in a:
+                body[key] = a[key]
+        if a.get("review_confirmed") is not True:
+            st, plan = _http("POST", "/api/review/preview", body)
+            if st != 200 or not plan.get("proof"):
+                raise RuntimeError(plan.get("error") or "심사 미리보기 서버를 확인하세요.")
+            return dict(plan, preview=True, next="사용자가 내용을 확인하면 같은 요청에서 review_preview를 빼고 "
+                        "review_proof와 review_confirmed=true를 지정하세요.")
     st, d = _http("POST", "/api/ask", body)
     if st != 200 or not d.get("job"):
         raise RuntimeError(f"/api/ask {st} — {d.get('error') or d}")
@@ -406,6 +443,9 @@ def tool_status(a):
                     seats={k: {"status": v.get("status"), "mismatch": v.get("mismatch", "")}
                            for k, v in (r.get("seats") or {}).items()},
                     note="끝난 질의 — 답은 council_result")
+    if d.get("review_plan"):
+        return dict(run_id=rid, done=bool(d.get("done")), phase=d.get("review_stage"),
+                    review_plan=d["review_plan"], calls=d.get("review_calls", 0), error=d.get("error", ""))
     seats = {}
     for k, v in (d.get("results") or {}).items():
         x = {"status": v.get("status"), "sec": v.get("sec")}
@@ -455,6 +495,10 @@ def tool_result(a):
     st, r = _http("GET", f"/api/result/{rid}")
     if st != 200:
         raise RuntimeError(f"없는 run_id({rid}) — {r.get('error') or st}")
+    if r.get("review") or r.get("review_plan"):
+        return dict(run_id=rid, state=r.get("state"), kind="review", review=r.get("review"),
+                    review_plan=r.get("review_plan"), error=r.get("error", ""), run_dir=r.get("run_dir"),
+                    final_path=(r.get("paths") or {}).get("final", ""))
     full = bool(a.get("full"))
     seats = {}
     for k, v in (r.get("seats") or {}).items():
@@ -536,7 +580,7 @@ def tool_kinds(a):
         if st != 200:
             raise RuntimeError(f"/api/kinds {st}")
     except Exception as e:
-        d = dict(kinds=[dict(kind=k, status="ready") for k in KINDS],                 # 회차 5N — 다섯 종류 모두 됨
+        d = dict(kinds=[dict(kind=k, status="ready") for k in KINDS],
                  guide=KIND_GUIDE, note=f"서버 안 닿음({type(e).__name__}) — 이 파일의 표만")
     if isinstance(a.get("decide"), dict):
         dd = dict(a["decide"])
