@@ -6652,15 +6652,8 @@ def main():
             _log(f"지난 기록 색인 메우기 실패({type(e).__name__}: {e})")
     threading.Thread(target=_backfill, daemon=True).start()
 
-    def _worker_sync():                               # 작업자 코드 맞춤 — 이 기기가 새 판으로 켜지면 작업자도 따라온다
-        try:
-            r = CMED.sync_worker_now()
-            if r:
-                _log(("" if r["ok"] else "[주의] ") + r["line"])
-        except Exception as e:
-            _log(f"작업자 코드 맞춤 실패({type(e).__name__}: {e})")
-    if not ISO.on():
-        threading.Thread(target=_worker_sync, daemon=True).start()
+    if not ISO.on():                                  # 작업자 코드 맞춤 — 켤 때와 30분마다(이미 같으면 접속 0)
+        threading.Thread(target=CMED.keep_worker_synced, args=(_log,), daemon=True).start()
     if a.idle_exit > 0:
         _log(f"자동 종료 켬 — 일 없이 {a.idle_exit}분이면 꺼짐")
         threading.Thread(target=_idle_watch, args=(a.idle_exit,), daemon=True).start()

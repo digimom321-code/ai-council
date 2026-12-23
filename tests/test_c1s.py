@@ -445,6 +445,30 @@ s4 = CMED.sync_worker_now()
 check("⑧ 앱 켤 때 — 비어 있으면 이 기기의 커밋으로 빨리 감기 · 추적 안 되는 설정 파일 그대로", s4["ok"] and s4["state"] == "updated" and wh() == v2
       and s4["was"] == v1 and rd(os.path.join(GW, "settings.json")) == "mine", s4)
 check("⑧ 다시 물으면 같은 판", CMED.worker_sync("TOOL-PC", HG)["state"] == "same", CMED.sync_state())
+_git(GW, "reset", "-q", "--hard", v1)
+CMED._SYNC.clear()
+_log8, _busy8, _n8 = [], [dict(BUSY), dict(BUSY), dict(IDLE)], []
+
+
+class _Stop(Exception):
+    pass
+
+
+def _wait8(sec):
+    _n8.append((sec, len(rd(os.path.join(TMP, "ssh_argv.log")))))
+    if len(_n8) == 5:
+        raise _Stop
+
+
+CMED.newpc_busy = lambda *a, **k: _busy8.pop(0)
+try:
+    CMED.keep_worker_synced(_log8.append, wait=_wait8)
+except _Stop:
+    pass
+CMED.newpc_busy = lambda *a, **k: dict(IDLE)
+check("⑧ 주기 확인 — 바쁘면 기다렸다가 비는 대로 맞춤 · 같은 사유는 한 번만 적음", wh() == v2 and len(_log8) == 2 and _log8[0].startswith("[주의]")
+      and "최신으로 맞춤" in _log8[1] and _n8[0][0] == 1800, (_log8, _n8))
+check("⑧ 주기 확인 — 이미 같은 판이면 SSH 0", _n8[2][1] == _n8[3][1] == _n8[4][1] and _n8[1][1] < _n8[2][1], _n8)
 v3 = _commit(GS, "v3")
 s5 = CMED.worker_sync("TOOL-PC", HG)
 check("⑧ 이 기기의 판이 공개 저장소에 없으면 맞추지 않고 드러냄", s5["state"] == "not_published" and wh() == v2, s5)
@@ -466,7 +490,10 @@ _n = len(rd(os.path.join(TMP, "ssh_argv.log")))
 CMED.conf = lambda name: dict(_conf(name), code_sync=False) if name == "newpc_policy" else _conf(name)
 off = CMED.worker_sync("TOOL-PC", HG)
 CMED.conf = _conf
-check("⑧ code_sync 끔 · linux 작업자 = SSH 0", off is None and CMED.worker_sync("big-box", dict(HG, os="linux")) is None
+CMED.conf = lambda name: dict(_conf(name), code_sync=False) if name == "newpc_policy" else _conf(name)
+CMED.keep_worker_synced(_log8.append, wait=_wait8)          # 꺼져 있으면 기다리지 않고 끝난다
+CMED.conf = _conf
+check("⑧ code_sync 끔 · linux 작업자 = SSH 0 · 주기 확인도 끝남", off is None and len(_n8) == 5 and CMED.worker_sync("big-box", dict(HG, os="linux")) is None
       and len(rd(os.path.join(TMP, "ssh_argv.log"))) == _n, off)
 CMED.code_head, CMED.newpc_busy, CMED.host_cfg = _ch, _nb8, _hc8
 

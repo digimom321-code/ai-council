@@ -882,13 +882,31 @@ def sync_state():
 
 
 def sync_worker_now():
-    """앱을 켤 때 1회 — 작업자가 비어 있으면 맞추고, 바쁘면 대조만 한다. 못 맞췄으면 다음에 일을 보낼 때 다시 한다."""
+    """작업자가 비어 있으면 맞추고, 바쁘면 대조만 한다. 대상이 없거나 꺼져 있으면 None."""
     name = conf("placement").get("tool_host") or ""
     hc = host_cfg(name)
     if not name or name.upper() == host() or not _is_win(hc):
         return None
     with _WIN_SEM:
         return worker_sync(name, hc, pull=not newpc_busy(name, hc).get("busy"))
+
+
+def keep_worker_synced(log, every=1800, wait=time.sleep):
+    """앱이 켜져 있는 동안 — 켤 때 1회, 그 뒤 every 초마다. 이미 이 기기의 판과 같으면 접속하지 않고 넘어간다.
+       바빠서 못 맞춘 작업자는 비는 대로 따라온다. 같은 사유는 한 번만 적는다. 대상이 없거나 꺼져 있으면 끝낸다."""
+    last = None
+    while True:
+        try:
+            if not (_SYNC.get("ok") and _SYNC.get("want") == code_head()):
+                r = sync_worker_now()
+                if not r:
+                    return
+                if r["line"] != last:
+                    log(("" if r["ok"] else "[주의] ") + r["line"])
+                last = r["line"]
+        except Exception as e:
+            log(f"작업자 코드 맞춤 실패({type(e).__name__}: {e})")
+        wait(every)
 
 
 def _sync_before(where, hc):
