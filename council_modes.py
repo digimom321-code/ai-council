@@ -1583,22 +1583,23 @@ def _judge_statute(it, c, cands, law, oc, cache, timeout):
                         f"[{_ver_ko(vs[-1])} 판 「{renamed}」] {a['text'][:chars]}")
         return done("WARN", f"옛 법령 「{renamed}」 마지막 판({_ver_ko(vs[-1])})에 {ko} 없음 · {tail}")
     if h and ver and ver["kind"] != "old":                   # 판 표시가 있음 — 그 판으로
-        v, why = h.pick(ver)
+        v, a, alt, why = h.at(ver, art, br)
         if not v:
             return done("WARN" if ver["kind"] in ("before", "by") and "법제처 연혁에 없음" in why else None,
                         f"「{name}」 {why}" + (f" · 현행에는 {ko}{ti(ttl)} 있음" if ttl is not None else ""))
-        a = h.article(v, art, br)
+        if not a and alt:
+            return done(None, _alt_note(alt, ko), f"[{_ver_ko(alt['v'])} 판] {alt['a']['text'][:chars]}", old=True)
         if not a:
             return done("WARN", f"당시 법령 「{v['name']}」({_ver_ko(v)})에 {ko} 없음" + (f" · 현행에는 {ko}{ti(ttl)} 있음" if ttl is not None else ""))
         cmp_ = (" · 현행에는 없음" if ttl is None else
                 "" if not cur_txt or CLAW.same_text(a["text"][:len(cur_txt)], cur_txt) else f" · 현행 {ko}{ti(ttl)}와 문언이 다름")
-        return done("PASS", f"당시 법령 「{v['name']}」({_ver_ko(v)}) {ko}{ti(a['title'])} 실재{cmp_}" + (f" · ⚠ {why}" if why else ""),
-                    f"[{_ver_ko(v)} 판] {a['text'][:chars]}")
+        return done("PASS", f"당시 법령 「{v['name']}」({_ver_ko(v)}) {ko}{ti(a['title'])} 실재{cmp_}" + (f" · ⚠ {_alt_note(alt, ko)}" if alt else ""),
+                    f"[{_ver_ko(v)} 판] {a['text'][:chars]}" + _alt_text(alt, chars))
     if h and ver:                                            # 「구」만 있음 — 현행과 다른 마지막 판
         got = h.last_seen(art, br, cur_txt) if ttl is None or cur_txt is None or len(cur_txt) < chars else h.last_seen(art, br, h.article(_cur_ver(h, c), art, br)["text"])
         if got:
             v, a, nx = got
-            return done(None, f"「구」 판 표시가 없음 — 현행과 다른 마지막 판({_ver_ko(v)}) {ko}{ti(a['title'])}" + _until(nx) + " · 어느 때 법인지 개정일을 적을 것",
+            return done(None, f"「구」 판 표시가 없음 — 현행과 다른 마지막 판({_ver_ko(v)}) {ko}{ti(a['title'])}" + _until(h, nx) + " · 어느 때 법인지 개정일을 적을 것",
                         f"[{_ver_ko(v)} 판] {a['text'][:chars]}", old=True)
         if ttl is None:
             return done("WARN", f"법제처 현행·연혁 「{name}」 어디에도 {ko} 없음 — 오기 가능")
@@ -1608,32 +1609,51 @@ def _judge_statute(it, c, cands, law, oc, cache, timeout):
         for d in (it.get("events") or []) if h and cur_txt else []:       # 사건 날짜 당시 문언
             if d >= (c.get("ef") or "0"):
                 continue
-            v, why = h.pick(dict(kind="asof", d=d, no=""))
-            a = h.article(v, art, br) if v else None
-            if v and not a:
+            v, a, alt, _ = h.at(dict(kind="asof", d=d, no=""), art, br)
+            if alt:
+                note += f" · ⚠ 사건 날짜 {CLAW.show(d)} — {_alt_note(alt, ko)}"
+                text += _alt_text(alt, chars)
+            elif v and not a:
                 note += f" · ⚠ 사건 날짜 {CLAW.show(d)} 당시 판({_ver_ko(v)})에는 {ko} 없음 — 적용 법령 확인"
             elif a and not CLAW.same_text(a["text"][:len(cur_txt)], cur_txt):
-                note += f" · ⚠ 사건 날짜 {CLAW.show(d)} 당시 판({_ver_ko(v)})은 문언이 다름{ti(a['title'])} — 적용 법령 확인" + (f"({why})" if why else "")
+                note += f" · ⚠ 사건 날짜 {CLAW.show(d)} 당시 판({_ver_ko(v)})은 문언이 다름{ti(a['title'])} — 적용 법령 확인"
                 text = f"{text} ‖ [{_ver_ko(v)} 판] {a['text'][:chars]}"
         return done("PASS", note, text)
     if not h:
         return done("WARN", f"법제처 현행 「{name}」 에 {ko} 없음 — 옛 조문·오기 가능(연혁 미확인)")
     for d in reversed(it.get("events") or []):               # 현행에 없음 — 사건 날짜 당시 판에 있으면 그 판으로
-        v, why = h.pick(dict(kind="asof", d=d, no=""))
-        a = h.article(v, art, br) if v else None
+        v, a, alt, _ = h.at(dict(kind="asof", d=d, no=""), art, br)
+        if alt and alt["a"]:
+            return done(None, f"현행에는 없는 옛 조문 · 사건 날짜 {CLAW.show(d)} — {_alt_note(alt, ko)}",
+                        f"[{_ver_ko(alt['v'])} 판] {alt['a']['text'][:chars]}", old=True)
         if a:
             return done("PASS", f"사건 날짜 {CLAW.show(d)} 당시 법령 「{v['name']}」({_ver_ko(v)}) {ko}{ti(a['title'])} 실재 · 현행에는 없음 — 옛 조문임을 적을 것"
-                        + (f" · ⚠ {why}" if why else ""), f"[{_ver_ko(v)} 판] {a['text'][:chars]}")
+                        + (f" · ⚠ {_alt_note(alt, ko)}" if alt else ""), f"[{_ver_ko(v)} 판] {a['text'][:chars]}")
     got = h.last_seen(art, br)
     if got:
         v, a, nx = got
-        return done(None, f"현행에는 없는 옛 조문 — 「{v['name']}」({_ver_ko(v)}) {ko}{ti(a['title'])}" + _until(nx) + " · 적용 시점 확인",
+        return done(None, f"현행에는 없는 옛 조문 — 「{v['name']}」({_ver_ko(v)}) {ko}{ti(a['title'])}" + _until(h, nx) + " · 적용 시점 확인",
                     f"[{_ver_ko(v)} 판] {a['text'][:chars]}", old=True)
     return done("WARN", f"법제처 현행·연혁 「{name}」 어디에도 {ko} 없음 — 오기 가능")
 
 
-def _until(nx):
-    return f" · {CLAW.show(nx['ef'])} 시행 판부터 없거나 바뀜" if nx else ""
+def _until(h, nx):
+    if not nx:
+        return ""
+    x = h.ahead(nx, nx["ef"])
+    return (f" · {CLAW.show(nx['ef'])} 시행 판부터 없거나 바뀜"
+            + (f"(⚠ {CLAW.show(x['ef'])} 시행 개정이 앞당겨 실렸을 수 있음 — 부칙 확인)" if x else ""))
+
+
+def _alt_note(alt, ko):
+    """시행 전 개정의 문언이 앞당겨 실린 판 — 어느 쪽도 단정하지 않는다."""
+    v, a, x = alt["v"], alt["a"], alt["x"]
+    return (f"법제처 자료에는 {CLAW.show(x['ef'])} 시행 개정(제{x['no']}호)의 문언이 앞당겨 실렸을 수 있음 — 그 앞 판({_ver_ko(v)})에는 {ko}"
+            + ((f"({a['title']})" if a["title"] else "") + " 다른 문언이 있음" if a else " 없음") + " · 부칙 확인")
+
+
+def _alt_text(alt, chars):
+    return f" ‖ [{_ver_ko(alt['v'])} 판] {alt['a']['text'][:chars]}" if alt and alt["a"] else ""
 
 
 def _cur_ver(h, c):
@@ -3619,6 +3639,8 @@ def check_urls(urls, conf=None, cache=None, want=None):
         if CU.not_found_page(u, body):
             return u, dict(state="안 열림", code=code, final=final, note="법제처에 그 자료 없음")
         res = dict(state="열림", code=code, final=final, note=(f"{code}" + (" → 다른 주소" if final and final not in (u, CU.to_uri(u)) else "")))
+        if CU.law_article(u):
+            res["note"] += " · 없는 조문도 열리는 주소 — 조문 항목의 판정을 볼 것"
         if want.get(u):
             txt = CU.page_text(body, ctype)
             if len(re.sub(r"\s+", "", txt)) < 300:

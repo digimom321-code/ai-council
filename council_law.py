@@ -189,9 +189,29 @@ class History:
         prev = [v for v in vs if (v["ef"] < d if k == "before_ef" else v["ef"] <= d)]
         if not prev:
             return None, f"{show(d)}에 시행 중인 판이 연혁에 없음"
-        v = prev[-1]
-        ahead = [x for x in vs if x["pub"] <= v["pub"] and x["ef"] > d]
-        return v, ("그때 공포됐지만 아직 시행 전인 개정이 있어 문언이 앞당겨 실렸을 수 있음 — 부칙 확인" if ahead else "")
+        return prev[-1], ""
+
+    def ahead(self, v, d):
+        """판 v 가 시행 중이던 날 d 에, 이미 공포됐지만 아직 시행 전이던 다른 개정(같은 날이거나 먼저 공포) — 그 문언이 v 에 앞당겨 실렸을 수 있다."""
+        xs = [x for x in self.versions() if x["mst"] != v["mst"] and x["pub"] <= v["pub"] and x["ef"] > d]
+        return min(xs, key=lambda x: (x["ef"], x["pub"])) if xs else None
+
+    def at(self, ver, art, br=None):
+        """날짜로 고른 판의 조문 → (판, 조문|None, 다른 문언|None, 까닭). 다른 문언 = dict(v, a, x): 시행 전 개정 x 의 문언이 앞당겨 실린 것으로 보일 때
+           그 개정 앞의 판 v 와 조문 a. 어느 쪽이 시행됐는지는 부칙으로만 정해진다(상법 2008-01-01 판 · 부칙 원문으로 확인 12-24)."""
+        v, why = self.pick(ver)
+        if not v:
+            return None, None, None, why
+        a = self.article(v, art, br)
+        if ver["kind"] not in ("asof", "before_ef"):
+            return v, a, None, ""
+        x = self.ahead(v, ver["d"])
+        prev = [p for p in self.versions() if x and p["pub"] < x["pub"] and p["ef"] < v["ef"]]
+        if not prev:
+            return v, a, None, ""
+        old, new = self.article(prev[-1], art, br), self.article(x, art, br)
+        eq = lambda m, n: (m is None and n is None) or bool(m and n and same_text(m["text"], n["text"]))      # noqa: E731
+        return v, a, (dict(v=prev[-1], a=old, x=x) if eq(a, new) and not eq(a, old) else None), ""
 
     def last_seen(self, art, br=None, differs_from=None):
         """현행에 없는(또는 현행과 다른 — differs_from=현행 글) 조문이 마지막으로 있던 판 → (판, 조문, 다음 판|None) · 이력 자체가 없으면 None."""

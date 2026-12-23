@@ -175,9 +175,22 @@ check("② 틀린 개정일 = WARN · 옳은 공포일을 알려 줌", a["machin
 a = one("상법[시행 2008. 3. 1.] 제811조")
 check("② 같은 날 공포·나중 시행분이 앞당겨 실린 구간은 부칙 확인을 권함", a["machine"] == "PASS" and "부칙 확인" in a["machine_note"], a)
 
+a = one("상법(2008. 3. 1. 시행) 제789조의2에 따라")
+check("② 앞당겨 실린 판에서 사라진 조문 = 「없음(틀림)」이 아니라 부칙 확인(12-24 실물에서 드러난 오판)",
+      a["machine"] is None and a.get("old") and "제8581호" in a["machine_note"] and "부칙 확인" in a["machine_note"] and "500계산단위" in a["art_text"], a)
+a = one("상법 제811조에 따라", ["20080301"])
+check("② 사건 날짜가 그 구간이면 현행과 같아 보여도 알림 · 앞 판 문언을 함께", a["machine"] == "PASS" and "부칙 확인" in a["machine_note"] and "1년내에" in a["art_text"], a)
+a = one("상법 제789조의2에 따라", ["20080301"])
+check("② 현행에 없는 조문 + 그 구간의 사건 날짜 = 옛 조문 + 부칙 확인", a.get("old") and "사건 날짜 2008. 3. 1." in a["machine_note"], a)
+a = one("상법 제3조에 따라", ["20080301"])
+check("② 그 구간이라도 문언이 그대로인 조문에는 경고하지 않음", a["machine"] == "PASS" and "⚠" not in a["machine_note"], a)
+a = one("상법[시행 2025. 8. 1.] 제3조")
+check("② 한 법률의 시행일이 나뉜 것(같은 MST)은 앞당겨 실린 것으로 보지 않음", a["machine"] == "PASS" and "부칙" not in a["machine_note"], a)
+
 # ═════════════════════════════════ ③ 표시 없는 옛 조문 ═════════════════════════════════
 a = one("상법 제789조의2에 따라")
-check("③ 현행에 없고 연혁에 있음 = 「틀림」이 아니라 옛 조문(old) · 언제부터 없는지", a["machine"] is None and a.get("old") and "2008. 1. 1. 시행 판부터" in a["machine_note"], a)
+check("③ 현행에 없고 연혁에 있음 = 「틀림」이 아니라 옛 조문(old) · 언제부터 없는지", a["machine"] is None and a.get("old") and "2008. 1. 1. 시행 판부터" in a["machine_note"]
+      and "2008. 8. 4. 시행 개정이 앞당겨" in a["machine_note"], a)
 a = one("상법 제9999조에 따라")
 check("③ 현행·연혁 어디에도 없음 = WARN", a["machine"] == "WARN" and "어디에도" in a["machine_note"], a)
 a = one("구 상법 제811조에 따라")
