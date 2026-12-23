@@ -192,8 +192,9 @@ class History:
         return prev[-1], ""
 
     def ahead(self, v, d):
-        """판 v 가 시행 중이던 날 d 에, 이미 공포됐지만 아직 시행 전이던 다른 개정(같은 날이거나 먼저 공포) — 그 문언이 v 에 앞당겨 실렸을 수 있다."""
-        xs = [x for x in self.versions() if x["mst"] != v["mst"] and x["pub"] <= v["pub"] and x["ef"] > d]
+        """판 v 가 시행 중이던 날 d 에, 같은 날 공포됐지만 아직 시행 전이던 다른 법률 — 그 문언이 v 에 앞당겨 실렸을 수 있다.
+           먼저 공포된 것은 보지 않는다: 나중에 시행된 그 판에는 v 의 문언도 들어 있어 거짓 경고가 된다(상법 2026-03-06 판 제341조의3 · 12-24 실물)."""
+        xs = [x for x in self.versions() if x["mst"] != v["mst"] and x["pub"] == v["pub"] and x["ef"] > d]
         return min(xs, key=lambda x: (x["ef"], x["pub"])) if xs else None
 
     def at(self, ver, art, br=None):
