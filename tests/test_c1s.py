@@ -10,6 +10,7 @@
       ⑤ATOM(linux) 길 무변 — REMOTE_PY 해시 · ssh_call 원격 줄 꼴 · atom_busy · 좌석 지시문 도구 경로(작업 기기)
       ⑥/api/placement ?newpc 미지정 = 묻지 않음 · SSH 0
       ⑦protocol.yaml 새 칸 = 내장 파서(mini_yaml)·PyYAML 동치 · hosts 칸 맵 아님 = 없음 · GPU 못 잼 = 바쁨
+      ⑧작업자 코드 맞춤 — 빨리 감기만 · 바쁨·고친 파일·따로 만든 커밋·저장소에 없는 판이면 건드리지 않고 드러냄 · 끄면 SSH 0
 """
 import hashlib
 import importlib.util
@@ -394,6 +395,80 @@ nbr = CMED.newpc_busy("TOOL-PC", dict(HC))
 CMED.conf = _conf
 CMED.ssh_call = _sc
 check("⑦ SSH rc≠0 이면 응답 JSON 이 비어 보여도 바쁨(Codex C9)", nbr.get("busy") and nbr.get("reach") is False, nbr)
+
+# ═════════════════════════════════ ⑧ 작업자 코드 맞춤(진짜 git · 가짜 SSH · 앱 안 띄움) ═════════════════════════════════
+def _git(d, *a):
+    r = subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"] + list(a),
+                       capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def _commit(d, txt):
+    with open(os.path.join(d, "code.txt"), "w") as fh:
+        fh.write(txt)
+    _git(d, "add", "code.txt")
+    _git(d, "commit", "-qm", txt)
+    return _git(d, "rev-parse", "HEAD")
+
+
+GO, GS, GW = (os.path.join(TMP, x) for x in ("g_origin", "g_server", "g_worker"))
+subprocess.run(["git", "init", "-q", "--bare", "-b", "main", GO])
+subprocess.run(["git", "init", "-q", "-b", "main", GS])
+_git(GS, "remote", "add", "origin", GO)
+v1 = _commit(GS, "v1")
+_git(GS, "push", "-q", "origin", "main")
+subprocess.run(["git", "clone", "-q", GO, GW])
+v2 = _commit(GS, "v2")
+_git(GS, "push", "-q", "origin", "main")
+HG = dict(HC, multiai=GW)
+_ch, _nb8, _hc8 = CMED.code_head, CMED.newpc_busy, CMED.host_cfg
+CMED.code_head = lambda: _git(GS, "rev-parse", "HEAD")
+wh = lambda: _git(GW, "rev-parse", "HEAD")
+s1 = CMED.worker_sync("TOOL-PC", HG, pull=False)
+check("⑧ 작업자 바쁨 = 대조만(당기지 않음) · 판 다름이 드러남", not s1["ok"] and s1["state"] == "busy" and wh() == v1 and v2[:7] in s1["line"] and v1[:7] in s1["line"], s1)
+lc = m.launch_check()
+check("⑧ 앱 하단 상태줄 · /api/placement 에 어긋남 표시", lc and any(not x["ok"] and "작업자 코드가 이 기기와 다름" in x["text"] for x in lc["lines"])
+      and m.app.test_client().get("/api/placement").get_json()["code_sync"]["state"] == "busy", lc)
+with open(os.path.join(GW, "code.txt"), "w") as fh:
+    fh.write("local edit")
+s2 = CMED.worker_sync("TOOL-PC", HG)
+check("⑧ 작업자에 고친 파일 = 덮어쓰지 않음 · 사유", s2["state"] == "local_changes" and wh() == v1 and rd(os.path.join(GW, "code.txt")) == "local edit", s2)
+_git(GW, "checkout", "-q", "--", "code.txt")
+with open(os.path.join(GW, "settings.json"), "w") as fh:
+    fh.write("mine")
+CMED.host_cfg = lambda name: dict(HG) if str(name).upper() == "TOOL-PC" else _hc8(name)
+CMED.newpc_busy = lambda *a, **k: dict(BUSY)
+s3 = CMED.sync_worker_now()
+check("⑧ 앱 켤 때 — 작업자가 바쁘면 맞추지 않음", s3["state"] == "busy" and wh() == v1, s3)
+CMED.newpc_busy = lambda *a, **k: dict(IDLE)
+s4 = CMED.sync_worker_now()
+check("⑧ 앱 켤 때 — 비어 있으면 이 기기의 커밋으로 빨리 감기 · 추적 안 되는 설정 파일 그대로", s4["ok"] and s4["state"] == "updated" and wh() == v2
+      and s4["was"] == v1 and rd(os.path.join(GW, "settings.json")) == "mine", s4)
+check("⑧ 다시 물으면 같은 판", CMED.worker_sync("TOOL-PC", HG)["state"] == "same", CMED.sync_state())
+v3 = _commit(GS, "v3")
+s5 = CMED.worker_sync("TOOL-PC", HG)
+check("⑧ 이 기기의 판이 공개 저장소에 없으면 맞추지 않고 드러냄", s5["state"] == "not_published" and wh() == v2, s5)
+_git(GS, "push", "-q", "origin", "main")
+_seen = []
+_rp8 = CMED._remote_pipeline
+CMED._remote_pipeline = lambda *a, **k: _seen.append(wh()) or dict(mok=True, mdefects=[])
+r6 = CMED.remote_pipeline("pptx", dict(code="x"), gd, "S", dict(id="j8"), dict(W, busy=dict(IDLE)))
+CMED._remote_pipeline = _rp8
+check("⑧ 일을 보내기 직전에 맞춘 뒤 보냄 · 심사에 가는 결함 줄은 그대로", _seen == [v3] and r6["code_sync"]["state"] == "updated" and r6["mdefects"] == [], (r6, _seen))
+_git(GW, "commit", "-q", "--allow-empty", "-m", "worker only")
+v4 = _commit(GS, "v4")
+_git(GS, "push", "-q", "origin", "main")
+s7 = CMED.worker_sync("TOOL-PC", HG)
+check("⑧ 작업자에 따로 만든 커밋 = 건드리지 않음", s7["state"] == "not_behind" and wh() not in (v3, v4), s7)
+s8 = CMED.worker_sync("TOOL-PC", dict(HG, ssh="down@newpc"))
+check("⑧ 접속 실패 = 드러냄(예외 0)", s8["state"] == "unreachable" and not s8["ok"], s8)
+_n = len(rd(os.path.join(TMP, "ssh_argv.log")))
+CMED.conf = lambda name: dict(_conf(name), code_sync=False) if name == "newpc_policy" else _conf(name)
+off = CMED.worker_sync("TOOL-PC", HG)
+CMED.conf = _conf
+check("⑧ code_sync 끔 · linux 작업자 = SSH 0", off is None and CMED.worker_sync("big-box", dict(HG, os="linux")) is None
+      and len(rd(os.path.join(TMP, "ssh_argv.log"))) == _n, off)
+CMED.code_head, CMED.newpc_busy, CMED.host_cfg = _ch, _nb8, _hc8
 
 del os.environ["MULTIAI_SSH"]
 shutil.rmtree(TMP, ignore_errors=True)

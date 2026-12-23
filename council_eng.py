@@ -924,6 +924,8 @@ def eng_run(job):
             out_rows[k]["media"] = {x: me.get(x) for x in ("ok", "defects", "file", "strip", "preview", "inspect")}
         if tool and v.get("ran"):
             out_rows[k]["worker"] = dict(host=v.get("worker"), where=v.get("worker_where"), sec=v.get("sec"), gpu=v.get("gpu_peak_mb"))
+            if v.get("code_sync"):
+                out_rows[k]["worker"]["code_sync"] = v["code_sync"]
         _cm()._seat_finish(job, k)
 
     _cm()._parallel(job, one)
@@ -1464,6 +1466,8 @@ def _media_capture(items, gd, form, job, where):
                   CMED.video_pipeline if form == "video" else CMED.pptx_pipeline)
             r = fn(dict(code=g.get("code") or _rd(g["src"]), script=g.get("script", "")), gd, g["letter"], job)
             r["sec_render"] = r.pop("sec", None)
+            if r.get("code_sync"):                                       # 작업자 코드 판 대조 — meta 와 보고서 우려 줄로
+                job["_r5q"] = dict(job.get("_r5q") or {}, code_sync=r.pop("code_sync"))
             out[g["letter"]] = r
         except Exception as ex:
             out[g["letter"]] = dict(err=f"{type(ex).__name__}: {ex}"[:300], mok=False, mdefects=["렌더 예외"])
@@ -1888,6 +1892,9 @@ def dsg_final_md(job, gj, gal, finals, win, second, spread):
     ce = [g["letter"] for g in gal + finals if g.get("cap_err")]
     if ce:
         risk.append("캡처 실패 — 출품 " + ", ".join(ce) + "(심사에서 빠짐)")
+    cs = (job.get("_r5q") or {}).get("code_sync")
+    if cs and not cs.get("ok"):
+        risk.append(cs["line"])
     risk.append(f"심사 점수 갈림 — 비교 {spread['n']}점 · 최대 차 {spread['max']}/25 · 갈림(차 ≥ 6) {spread['split']}")
     risk.append("Perplexity 는 그림을 보지 못해 심사에서 빠짐(출품만)")
     L += [f"- {x}" for x in risk]

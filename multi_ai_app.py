@@ -5299,12 +5299,17 @@ def launch_check():
         with open(LAUNCH_CHECK, encoding="utf-8-sig", errors="replace") as fh:
             lines = [ln.strip() for ln in fh if ln.strip()]
     except OSError:
-        return None
+        st, lines = None, []
     out = []
     for ln in lines[:12]:
         tag, _, text = ln.partition(" ")
         out.append(dict(ok=tag.upper() == "OK", text=_redact(" ".join(text.split()))[:160]))
-    return dict(at=time.strftime("%m-%d %H:%M", time.localtime(st.st_mtime)), lines=out)
+    ws = CMED.sync_state()                            # 작업자(새PC) 코드 판 대조 — 어긋나면 상태줄에 드러난다
+    if ws:
+        out.append(dict(ok=ws["ok"], text=_redact(f"{ws['line']} ({ws['at']})")[:160]))
+    if not out:
+        return None
+    return dict(at=time.strftime("%m-%d %H:%M", time.localtime(st.st_mtime)) if st else ws["at"], lines=out)
 
 
 # 자원 → 쓰이는 단계 (① 답변 · ② 법제처 사건번호 조회 · ③ 검증대장 · ④ 보고서 · ⑤ 재검토). 회차 3 STEP 6.
@@ -6276,7 +6281,8 @@ def api_placement():
     nst = CMED.newpc_busy() if str(request.args.get("newpc") or "").lower() in ("1", "true", "yes", "on") else dict(busy=False, why="새PC 바쁨은 묻지 않음 — ?newpc=1", asked=False)   # COUNCIL-1S — 새PC 작업자 바쁨(SSH 1회 · 실행 0)
     p = CMED.place(request.args.get("kind") or "", request.args.get("need") or "", vr, atom_state=st, doc=CMED.doctor_load(),
                    newpc_state=nst, wait=False)
-    return jsonify(placement=p, atom=st, policy=CMED.conf("atom_policy"), newpc=nst, newpc_policy=CMED.conf("newpc_policy"))
+    return jsonify(placement=p, atom=st, policy=CMED.conf("atom_policy"), newpc=nst, newpc_policy=CMED.conf("newpc_policy"),
+                   code_sync=CMED.sync_state())
 
 
 @app.get("/recipes")
@@ -6645,6 +6651,16 @@ def main():
         except Exception as e:
             _log(f"지난 기록 색인 메우기 실패({type(e).__name__}: {e})")
     threading.Thread(target=_backfill, daemon=True).start()
+
+    def _worker_sync():                               # 작업자 코드 맞춤 — 이 기기가 새 판으로 켜지면 작업자도 따라온다
+        try:
+            r = CMED.sync_worker_now()
+            if r:
+                _log(("" if r["ok"] else "[주의] ") + r["line"])
+        except Exception as e:
+            _log(f"작업자 코드 맞춤 실패({type(e).__name__}: {e})")
+    if not ISO.on():
+        threading.Thread(target=_worker_sync, daemon=True).start()
     if a.idle_exit > 0:
         _log(f"자동 종료 켬 — 일 없이 {a.idle_exit}분이면 꺼짐")
         threading.Thread(target=_idle_watch, args=(a.idle_exit,), daemon=True).start()

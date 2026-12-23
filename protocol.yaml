@@ -351,6 +351,7 @@ r5q:                      # 회차 5Q(2026-12-18 — 보고 _state/ROUND5Q_20261
     wait_max_s: 600       # 기다림 상한(초) — 넘으면 실행 안 함(where=wait · 사유 meta)
     wait_step_s: 60
     recheck_s: 60         # 배치 판정이 이보다 오래됐으면 보내기 직전(push 앞) 다시 판정 · 작업자 쪽 실행은 한 번에 1건
+    code_sync: true       # 작업자의 합의부 코드를 이 기기와 같은 커밋으로 — 앱을 켤 때와 일을 보내기 직전 · 빨리 감기만 · 작업자가 바쁘거나 고친 파일이 있으면 맞추지 않고 사유를 드러냄 · 끄기 = false
     design_remote: true   # Design 영상·PPT 도 새PC 의 같은 파이프라인으로(끄면 5Q 처럼 「부른 기기에서만」)
   newpc_busy:             # COUNCIL-1S — 윈도 작업자 바쁨 판정 · ①GPU 사용률 표본 최대 ≥ gpu_util_pct ②작업자 프로세스(명령줄 정규식) ③Ollama 허용 밖 모델 ④부른 기기 표지 파일(fresh_min 안 갱신) ⑤상태판 줄 ⑥SSH 실패 = 바쁨 · 기기 값(proc_patterns·caller_marks·board)은 settings.json protocol.r5q.newpc_busy
     gpu_util_pct: 30

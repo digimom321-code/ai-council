@@ -58,7 +58,8 @@ R5Q_DEFAULT = {
     "atom_busy": {"gpu_util_pct": 30, "ssh_timeout": 20},
     # COUNCIL-1S(2026-12-20) — 윈도 작업자(새PC · hosts 칸 os=windows) 바쁨 · 정책. ATOM(linux) 길은 이 칸을 읽지 않는다.
     "newpc_policy": {"policy": "yield",  # yield(서버에 도구 있으면 서버로 낮춤 · 없으면 기다림) · wait(기다림) · use(바빠도 씀)
-                     "wait_max_s": 600, "wait_step_s": 60, "recheck_s": 60, "design_remote": True},
+                     "wait_max_s": 600, "wait_step_s": 60, "recheck_s": 60, "design_remote": True,
+                     "code_sync": True},   # 작업자의 합의부 코드를 이 기기와 같은 판으로(빨리 감기만 · 끄면 묻지도 않음)
     "newpc_busy": {"gpu_util_pct": 30, "samples": 3, "ssh_timeout": 20,
                    "proc_patterns": [], "ollama_allow": ["bge-m3"], "caller_marks": {},
                    "board": "", "board_line": "GPU 작업:", "board_fresh_min": 60},
@@ -658,6 +659,31 @@ elif v=="busy":
         tools={k:x.get("path") for k,x in (dd.get("tools") or {}).items() if x.get("ok")}
     except Exception:pass
     out({"util":u,"mem":mem,"procs":sorted(set(procs)),"ollama":om,"tools":tools,"host":os.environ.get("COMPUTERNAME","")})
+elif v=="sync":
+    want=A.get("want") or "";r={"state":"error","want":want,"head":"","host":os.environ.get("COMPUTERNAME","")}
+    ev=dict(os.environ,GIT_TERMINAL_PROMPT="0",GCM_INTERACTIVE="never")
+    def git(*a):
+        p=subprocess.run(["git","-C",A["multiai"]]+list(a),capture_output=True,timeout=90,env=ev,stdin=subprocess.DEVNULL,creationflags=NW if os.name=="nt" else 0)
+        return p.returncode,p.stdout.decode("utf-8","replace").strip()
+    def sync():
+        c,h=git("rev-parse","HEAD")
+        if c or not h:return "no_git"
+        r["head"]=h
+        if h==want:return "same"
+        if not A.get("pull"):return "differs"
+        if git("symbolic-ref","--short","HEAD")[1]!="main":return "other_branch"
+        c,o=git("status","--porcelain","--untracked-files=no")
+        if c:return "error"
+        if o:return "local_changes"
+        if git("fetch","--quiet","origin","main")[0]:return "fetch_failed"
+        if git("merge-base","--is-ancestor",want,"FETCH_HEAD")[0]:return "not_published"
+        if git("merge-base","--is-ancestor",h,want)[0]:return "not_behind"
+        c,_=git("merge","--ff-only","--quiet",want)
+        r["was"]=h;r["head"]=git("rev-parse","HEAD")[1]
+        return "updated" if not c and r["head"]==want else "merge_failed"
+    try:r["state"]=sync()
+    except Exception as ex:r["error"]=type(ex).__name__
+    out(r)
 elif v=="pipe":
     lh=os.path.join(d,"_local");sp=os.path.join(d,"worker_settings.json")
     json.dump({"local_root":lh,"draft_dir":"","docs_mirror":"","vault":""},open(sp,"w",encoding="utf-8"))
@@ -768,7 +794,7 @@ def run_unit(unit, where):
             if w2.get("where") != "remote":
                 return dict(ran=False, rc=None, sec=round(time.time() - t0, 1), timeout=False, tail=w2.get("why", ""), out="",
                             worker=w2.get("host"), worker_where=w2.get("where"), placement_recheck=_slim(w2.get("busy") or {}))
-            return _run_unit_win(unit, w2, hc, cwd, cmd, to, t0)
+            return _run_unit_win(unit, _sync_before(w2, hc), hc, cwd, cmd, to, t0)
     tgt = where["ssh"]
     rdir = f"~/council_worker/{unit.get('run_id') or 'run'}_{unit.get('label') or 'w'}"
     rc, out, err = ssh_call(tgt, "push", [rdir], stdin=_tar_dir(cwd), timeout=300)
@@ -807,6 +833,70 @@ def _recheck(where, hc):
     return _newpc_gate(base, hc, dict(features=dict(newpc_policy=where.get("policy") or np_.get("policy"))), None, wait=True)
 
 
+# --- 작업자 코드 맞춤 — 작업자는 앱을 띄우지 않아 MultiAI.bat 의 git pull 이 돌지 않는다 → 이 기기가 앱을 켤 때와 일을 보내기 직전에 맞춘다.
+SYNC_WHY = {"same": "같은 판", "updated": "최신으로 맞춤", "busy": "작업 중이라 맞추지 않음", "differs": "맞추지 않음",
+            "local_changes": "작업자에 고친 파일이 있어 덮어쓰지 않음", "other_branch": "작업자가 main 브랜치가 아님",
+            "not_published": "이 기기의 판이 공개 저장소에 없음", "not_behind": "작업자에 이 기기에 없는 커밋이 있음",
+            "fetch_failed": "저장소에서 받지 못함", "merge_failed": "빨리 감기 실패", "no_git": "작업자 폴더가 git 저장소가 아님",
+            "no_local": "이 기기의 판을 읽지 못함", "unreachable": "작업자에 접속하지 못함", "error": "확인 실패"}
+_SYNC = {}
+
+
+def code_head():
+    """이 기기에서 도는 합의부 코드의 커밋 — git 저장소가 아니면 ''."""
+    try:
+        p = subprocess.run(["git", "-C", HERE, "rev-parse", "HEAD"], capture_output=True, timeout=20,
+                           creationflags=(0x08000000 if os.name == "nt" else 0))
+        return p.stdout.decode("ascii", "replace").strip() if p.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def worker_sync(name, hc, pull=True):
+    """윈도 작업자의 합의부 코드를 이 기기의 커밋에 맞춘다(빨리 감기만 · 고친 파일·다른 브랜치·앞선 커밋은 건드리지 않음).
+       → dict(ok, state, line, want, head, host, at) · 꺼져 있거나 작업자 코드 칸이 없으면 None. pull=False = 대조만."""
+    if not (_is_win(hc) and hc.get("ssh") and hc.get("multiai") and _truthy(conf("newpc_policy").get("code_sync", True))):
+        return None
+    want, d = code_head(), {}
+    if not want:
+        d = dict(state="no_local")
+    else:
+        rc, out, _ = ssh_call(hc["ssh"], "sync", dict(multiai=hc["multiai"], want=want, pull=bool(pull)), timeout=240, hc=hc)
+        try:
+            d = json.loads(out.decode("utf-8", "replace").strip().splitlines()[-1]) if rc == 0 else dict(state="unreachable")
+        except Exception:
+            d = dict(state="error")
+    st = "busy" if d.get("state") == "differs" and not pull else d.get("state")
+    ok, head = st in ("same", "updated"), str(d.get("head") or "")
+    line = (f"작업자 코드 {want[:7]} — {SYNC_WHY[st]}" if ok else
+            f"작업자 코드가 이 기기와 다름(이 기기 {want[:7] or '?'} · 작업자 {head[:7] or '?'}) — {SYNC_WHY.get(st, st)}")
+    r = dict(ok=ok, state=st, line=line, want=want, head=head, was=d.get("was") or "", host=name, at=time.strftime("%m-%d %H:%M"))
+    _SYNC.clear()
+    _SYNC.update(r)
+    return r
+
+
+def sync_state():
+    """마지막 코드 대조 결과(화면·API 용) — 아직 없으면 None."""
+    return dict(_SYNC) or None
+
+
+def sync_worker_now():
+    """앱을 켤 때 1회 — 작업자가 비어 있으면 맞추고, 바쁘면 대조만 한다. 못 맞췄으면 다음에 일을 보낼 때 다시 한다."""
+    name = conf("placement").get("tool_host") or ""
+    hc = host_cfg(name)
+    if not name or name.upper() == host() or not _is_win(hc):
+        return None
+    with _WIN_SEM:
+        return worker_sync(name, hc, pull=not newpc_busy(name, hc).get("busy"))
+
+
+def _sync_before(where, hc):
+    """일을 보내기 직전(한 번에 1건 잠금 안) — 어긋나도 일은 보내고 사유 줄에 드러낸다."""
+    r = worker_sync(where.get("host"), hc, pull=not (where.get("busy") or {}).get("busy"))
+    return dict(where, code_sync=r, why=(where.get("why") or "") + (" · " if r["ok"] else " · ⚠ ") + r["line"]) if r else where
+
+
 def _untar_b64(out, dst_dir):
     """윈도 작업자 pull 응답(b64 tar 1줄) → dst_dir 에 풀기(절대경로·.. 거부) → 받은 파일 수."""
     try:
@@ -830,6 +920,8 @@ def _run_unit_win(unit, where, hc, cwd, cmd, to, t0):
     tgt = where["ssh"]
     rdir = f"~/council_worker/{unit.get('run_id') or 'run'}_{unit.get('label') or 'w'}"
     base = dict(worker=where["host"], worker_where="remote", remote_dir=rdir, placement_why=where.get("why", ""))
+    if where.get("code_sync"):
+        base["code_sync"] = where["code_sync"]
     rc, out, err = ssh_call(tgt, "push", dict(dir=rdir), stdin=base64.b64encode(_tar_dir(cwd)), timeout=300, hc=hc)
     if rc != 0:
         return dict(base, ran=False, rc=None, sec=round(time.time() - t0, 1), timeout=False, tail=f"작업자 보내기 실패: {err[:200]}", out="")
@@ -861,7 +953,11 @@ def remote_pipeline(form, entry, gd, letter, job, where):
         w2 = _recheck(where, hc)
         if w2.get("where") != "remote":
             return dict(base, worker_where=w2.get("where"), err=w2.get("why", ""), mok=False, mdefects=["새PC 바쁨 — 렌더 안 함"])
-        return _remote_pipeline(form, entry, gd, letter, jid, w2, hc, base, t0)
+        w2 = _sync_before(w2, hc)
+        r = _remote_pipeline(form, entry, gd, letter, jid, w2, hc, base, t0)
+        if w2.get("code_sync"):
+            r["code_sync"] = w2["code_sync"]
+        return r
 
 
 def _remote_pipeline(form, entry, gd, letter, jid, where, hc, base, t0):
