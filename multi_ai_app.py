@@ -2499,7 +2499,10 @@ def _synth_other(eng, q, t, c, job):
                 b.charge("synth", 1, label=f"{eng} 좌석 밖(종합 엔진)")
             except ISO.BudgetRefused:
                 pass
-    return ENGINE_DEFS[eng]["fn"](q, t, cfg)
+    ok, out = ENGINE_DEFS[eng]["fn"](q, t, cfg)
+    if ok:
+        (getattr(_CALL, "meta", None) or _meta_begin())["synth_by"] = ENGINE_DEFS[eng]["label"]     # 단계 이름에 실제로 맡은 엔진을 적는다(CM.synth_who)
+    return ok, out
 
 
 def _synth_route(fn):
@@ -3419,7 +3422,8 @@ def save_markdown(job):
     if parent:
         lines += ["## 이전 질문 (스레드)", "", parent["question"], ""]
     # 설정 = 질의 때 고른 값 / 실제 실행 = CLI 출력에서 거둔 실제 모델 · 모델 폴백 · 쿼터 잔량
-    stages = [("검증대장 (Claude)", job.get("verify_meta")), ("보고서 (Claude)", job.get("report_meta")),
+    stages = [(f"검증대장 ({CM.synth_who(job.get('verify_meta'))})", job.get("verify_meta")),
+              (f"보고서 ({CM.synth_who(job.get('report_meta'))})", job.get("report_meta")),
               (f"재검토 ({job.get('review_by', '')})", job.get("review_meta"))]
     lines += ["## 가동 설정", "", "| 엔진 | 설정 | 실제 실행 |", "|---|---|---|"]
     for key in job["engines"]:
@@ -3817,7 +3821,7 @@ def _after_answers(job):
             job["verify_status"] = "done" if ok else "error"
             job["verify_output"] = ledger
             job["verify_meta"] = call_meta()
-        stages.append(dict(name="③ 검증대장 (Claude)", ran="실행", sec=time.time() - t1,
+        stages.append(dict(name=f"③ 검증대장 ({CM.synth_who(job['verify_meta'])})", ran="실행", sec=time.time() - t1,
                            note=("성공" if ok else "실패") + CM.verify_light_note(job) + CM.light_rule_note(job)))
         job.setdefault("timing", {})["verify_end"] = round(time.time(), 1)
         if ok and oc:
@@ -3929,7 +3933,7 @@ def _after_answers(job):
                 job["report_output"] = report
                 job["internal_output"] = internal
                 job["report_meta"] = call_meta()
-            stages.append(dict(name="④ 보고서 (Claude)", ran="실행", sec=time.time() - t1,
+            stages.append(dict(name=f"④ 보고서 ({CM.synth_who(job['report_meta'])})", ran="실행", sec=time.time() - t1,
                                note="성공" if ok2 else "실패"))
             # ⑤ 재검토 — 선택한 엔진 1개, 요청 1회 (Claude 는 이미 검증·보고서를 맡았으므로 제외)
             rv = job.get("reviewer") or ""

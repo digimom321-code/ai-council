@@ -447,6 +447,8 @@ def result_head_lines(job, mcs=None):
     _dl = (((job.get("r5p") or {}).get("date_check") or {}).get("line") or "")
     if _dl:
         L.append(_dl)                                                        # 회차 5P(STEP 3) — 날짜 간격이 날짜 표와 다름(켬·어긋남 있을 때만)
+    if str(job.get("mode") or "") == "M1":                                   # 회차 5S — M1 은 결과 머리(경고 구획)가 없어 5S 경고(그림 첨부를 못 받은 좌석)를 여기 싣는다
+        L += list((job.get("_r5s") or {}).get("warns") or [])
     return L
 
 
@@ -4114,7 +4116,7 @@ def review_path(job, q, t, ordered, case_md, oc):
         job["internal_output"] = ""
         job["report_meta"] = rmeta
         job["review_status"] = "idle"
-    stages.append(dict(name="④ 간결 종합 (Claude)", ran="실행", sec=time.time() - t2, note="성공" if ok else "실패"))
+    stages.append(dict(name=f"④ 간결 종합 ({synth_who(rmeta)})", ran="실행", sec=time.time() - t2, note="성공" if ok else "실패"))
     stages.append(dict(name="⑤ 재검토", ran="생략", sec=0, note="검토 수준 — 없음"))
 
 
@@ -4493,7 +4495,7 @@ def intensive_path(job, q, t, ordered, case_md, oc):
         job["report_output"] = rep
         job["internal_output"] = ""
         job["report_meta"] = rmeta
-    stages.append(dict(name="④ 재판부식 종합 (Claude · " + rc["effort"] + ")", ran="실행", sec=time.time() - t4, note="성공" if ok2 else "실패"))
+    stages.append(dict(name=f"④ 재판부식 종합 ({synth_who(rmeta)} · " + rc["effort"] + ")", ran="실행", sec=time.time() - t4, note="성공" if ok2 else "실패"))
     stages.append(dict(name="⑤ 재검토", ran="생략", sec=0, note="심층 검토 — 토의로 갈음"))
 
 
@@ -4727,7 +4729,7 @@ def m3_level_after(job, issues):
     job["report_meta"] = A("call_meta")()
     A("_CALL").ctx = None
     job["report_status"] = "done" if ok2 else "error"
-    job["stages"].append(dict(name="M3 재판부식 종합 (Claude · " + rc["effort"] + ")", ran="실행", sec=round(time.time() - t4, 1),
+    job["stages"].append(dict(name=f"M3 재판부식 종합 ({synth_who(job['report_meta'])} · " + rc["effort"] + ")", ran="실행", sec=round(time.time() - t4, 1),
                               note="성공" if ok2 else "실패"))
     if ok2:
         rep = add_confidence(re.sub(r"^\s*═+[^\n]*═+\s*$", "", out or "", flags=re.M).strip(), job, "")
@@ -5091,7 +5093,7 @@ def m3_synth(job, base):
         body, job["m3_reason"] = m3_reason_fix(body, m3_bundle(job))
     job["m3_synth"] = dict(ok=bool(ok), sec=sec, chars_in=len(prompt), chars_out=len(body), pre_n=len(pre), effort=cfg["effort"],
                            model=(job.get("report_meta") or {}).get("model") or "")
-    job.setdefault("stages", []).append(dict(name=f"M3 검수 종합 (Claude · {cfg['effort']})", ran="실행", sec=sec,
+    job.setdefault("stages", []).append(dict(name=f"M3 검수 종합 ({synth_who(job.get('report_meta'))} · {cfg['effort']})", ran="실행", sec=sec,
                                              note=(f"성공 · {len(body):,}자 · 기계 대조 {len(pre)}건" if ok else "실패")))
     if not ok:
         return "\n## 검수 종합\n\n> ⚠ 검수 종합 실패 — 아래 지적 목록·반박 표는 그대로\n"
@@ -7704,6 +7706,12 @@ def r5l_peer_pass(job, texts):
     except Exception:
         pass
     return job.get("rebut")
+
+
+# ---------- 단계 이름에 적을 엔진
+def synth_who(meta):
+    """좌석 밖 호출(종합·검증대장)을 실제로 맡은 엔진 이름 — 회차 5S 종합 엔진 고르기·전환이 다른 엔진에 맡겼으면 그 이름 · 아니면 Claude."""
+    return str((meta or {}).get("synth_by") or "Claude")
 
 
 # ---------- 결과 틀(종합 지시문)

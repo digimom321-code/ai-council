@@ -651,6 +651,7 @@ def design_lint(form, code):
 _URL = re.compile(r"https?://[^\s<>\")\]】」』|]+", re.I)
 _T_OFFICIAL = re.compile(r"(?:^|\.)(?:law\.go\.kr|scourt\.go\.kr|ccourt\.go\.kr|moleg\.go\.kr|assembly\.go\.kr|kosis\.kr|index\.go\.kr|"
                          r"un\.org|imo\.org|icao\.int|itlos\.org|icj-cij\.org|wto\.org|oecd\.org|europa\.eu|hcch\.net|uncitral\.org|unidroit\.org|"
+                         r"w3\.org|ietf\.org|rfc-editor\.org|iso\.org|iec\.ch|unicode\.org|ecma-international\.org|"
                          r"legislation\.gov\.uk|govinfo\.gov|ecfr\.gov|supremecourt\.gov|e-gov\.go\.jp|gesetze-im-internet\.de|legifrance\.gouv\.fr)$|"
                          r"\.go\.kr$|\.gov$|\.gov\.[a-z]{2}$|\.go\.jp$|\.gouv\.fr$|\.int$|\.mil$", re.I)
 _T_SCHOLAR = re.compile(r"(?:^|\.)(?:doi\.org|kci\.go\.kr|riss\.kr|dbpia\.co\.kr|kiss\.kstudy\.com|earticle\.net|scholar\.google\.[a-z.]+|jstor\.org|ssrn\.com|"

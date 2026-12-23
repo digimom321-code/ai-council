@@ -361,6 +361,11 @@ check("② research — 질문 낱말로 팩(국내 법령·판례 + 해상 / �
       and CX.label(p1) == "국내 법령·판례 · 해상", (p1, p2, p3, p4, p5))
 d1 = CX.pick("decision", "항소할지 화해할지 정해야 한다")
 d2 = CX.pick("decision", "점심 차림")
+d3 = CX.pick("decision", "파이썬 사내 도구의 설정 파일 형식을 고른다 — TOML · YAML · JSON")
+t3 = CX.pick("research", "WCAG 2.1 의 본문 글자 명암비 기준은 얼마인가")
+check("① 기술 질문 낱말 — 설정 파일 형식 고르기는 decision tech · 웹 표준 질문은 research tech · 표준 기구 원문(W3C·IETF)은 공식·1차",
+      d3.get("id") == "tech" and t3.get("id") == "tech" and CX.tier_of("https://www.w3.org/TR/WCAG21/") == "공식·1차"
+      and CX.tier_of("https://www.rfc-editor.org/rfc/rfc8259") == "공식·1차" and CX.tier_of("https://www3.org/x") == "기타", (d3, t3))
 check("② decision — 결정 성격 팩(법률·소송 전략) · 낱말이 없어도 공통 기준(되돌리는 법 2줄)은 종합에 붙음",
       d1.get("id") == "legal" and d2.get("id") == "" and d2 != {} and "되돌리" in CX.block("decision", d2, "synth") and CX.block("decision", d2, "seat") == "", (d1, d2))
 e1 = CX.pick("engineers", "", pack="coding", root=TARGET)
@@ -819,14 +824,20 @@ def sjob(jid, **r5):
 
 
 MODE["claude_limit"] = ""
+m._meta_begin()
 ok_a, out_a, seq_a = synth_call()
+meta_a = m.call_meta()
 check("⑦ 기본 — 종합은 Claude(5R 그대로) · 질의 밖 호출도 그대로", ok_a and seq_a == ["claude"] and CX.synth_engine({}) == "claude" and CX.synth_engine(None) == "claude", (ok_a, seq_a))
 jb = sjob("synthB", synth_engine="codex")
+m._meta_begin()
 ok_b, out_b, seq_b = synth_call(jb)
+meta_b = m.call_meta()
 ok_b2, _, seq_b2 = synth_call(jb)
 check("⑦ 호출 칸 synth_engine=codex — 종합·검증대장·사회자를 ChatGPT 가 맡음(Claude 호출 0) · 결과 머리에 알림 1줄(거듭 불러도 한 번)",
       ok_b and seq_b == ["codex"] and seq_b2 == ["codex"] and [x.get("kind") for x in jb["_r5s"].get("synth") or []] == ["pick"]
       and sum(1 for w in jb["_r5s"].get("warns") or [] if w.startswith("ⓘ 종합 엔진 — ChatGPT")) == 1, (seq_b, jb["_r5s"]))
+check("⑦ 단계 이름 — 실제로 맡은 엔진(ChatGPT)이 meta 에 남아 단계 이름에 적힘 · Claude 가 맡으면 종전 이름 그대로",
+      m.CM.synth_who(meta_b) == "ChatGPT" and m.CM.synth_who(meta_a) == "Claude" and "synth_by" not in meta_a and m.CM.synth_who(None) == "Claude", (meta_a, meta_b))
 check("⑦ 종합 엔진 고르기 — 호출 칸이 값 칸보다 앞섬 · 별칭(chatgpt·gpt·google·agy) · 모르는 이름·Perplexity 는 받지 않음(Claude)",
       CX.synth_opt(dict(synth_engine="ChatGPT")) == "codex" and CX.synth_opt(dict(features=dict(synth_engine="agy"))) == "gemini"
       and CX.synth_opt(dict(synth_engine="pplx")) == "" and CX.synth_opt(dict(synth_engine="llama")) == "" and CX.synth_opt({}) == "")
@@ -963,6 +974,11 @@ check("⑧ 질의 끝까지 — Claude·ChatGPT·Gemini 지시문에 그림 경�
       ({k: p_i[k][0][-500:] for k in ("claude", "pplx")}, [c.get("_attach_dir") for c in c_cl][-1:]))
 check("⑧ 결과 머리 — 「⚠ 그림 첨부 1건 — Perplexity 좌석은 받지 못함(그 좌석의 그림 관련 주장은 근거 부족) · ChatGPT, Claude, Gemini 좌석은 파일을 직접 엶」",
       any(w.startswith("⚠ 그림 첨부 1건 — Perplexity 좌석은 받지 못함") and "파일을 직접 엶" in w for w in m_i.get("r5s_warns") or []), m_i.get("r5s_warns"))
+j_i1, _, _ = run_q(question="첨부 그림의 글자를 적어 줘", mode="M1", engines=E4, via="API", files=[PNG])
+j_i0, _, _ = run_q(question="안녕", mode="M1", engines=E4, via="API")
+h_i1, h_i0, h_i2 = ((client.get(f"/api/result/{j['id']}").get_json() or {}).get("head") or [] for j in (j_i1, j_i0, j_i))
+check("⑧ M1(결과 머리 없음) — 그림을 못 받은 좌석 줄이 /api/result 의 head 로 부른 쪽에 감 · 그림 없는 M1 과 M2 의 head 는 종전 그대로",
+      sum("그림 첨부 1건" in x for x in h_i1) == 1 and not any("그림 첨부" in x for x in h_i0 + h_i2), (h_i1, h_i0, h_i2))
 
 # ═════════════════════════════════ ⑨ 입구 — MCP · 명령줄 · /api/kinds · /api/result ═════════════════════════════════
 import base64          # noqa: E402
