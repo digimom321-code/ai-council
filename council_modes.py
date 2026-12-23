@@ -1066,11 +1066,13 @@ def issues_from_m2(job):
 
 
 # ================================================================== 쉬운 질문 자동 생략 (STEP 6)
+import council_law as CLAW   # noqa: E402  회차 5T — 법제처 연혁(시행일 기준 판 · 옛 조문 · 공포일·시행일)
+
 _URL_RE = re.compile(r"https?://\S+")
 _CITE_RE = re.compile(r"\[\d+(?:[,\-–]\s*\d+)*\]")
-STATUTE_RE = re.compile(r"(「([^」]{2,40})」|((?:[가-힣]{1,25}(?:법|법률|령|규칙))(?:\s*시행령|\s*시행규칙)?))\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
+STATUTE_RE = re.compile(r"(「([^」]{2,40})」|((?:[가-힣]{1,25}(?:법|법률|령|규칙))(?:\s*시행령|\s*시행규칙)?))" + CLAW.VER_PAREN + r"\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
 # 회차 5E — 띄어 쓴 긴 법령명 후보용(「…에 관한 법률 제N조」 의 「법률」 처럼 법령명 끝 낱말이 「법률」·「법」 한 낱말이어도 잡는다 · 후보 확정은 DRF)
-STATUTE_RE2 = re.compile(r"(「([^」]{2,40})」|((?:[가-힣]{0,25}(?:법|법률|령|규칙))(?:\s*시행령|\s*시행규칙)?))\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
+STATUTE_RE2 = re.compile(r"(「([^」]{2,40})」|((?:[가-힣]{0,25}(?:법|법률|령|규칙))(?:\s*시행령|\s*시행규칙)?))" + CLAW.VER_PAREN + r"\s*제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
 ART_ANY_RE = re.compile(r"제\s*\d+\s*조")
 TREATY_RE = re.compile(r"(?:「[^」]{2,60}(?:협약|조약|의정서|협정)」|[가-힣A-Za-z·\s]{2,40}(?:협약|조약|의정서|협정)(?=[\s,.)」]|$)"
                        r"|\b(?:Convention|Treaty|Protocol|Agreement)\s+(?:on|for|of|relating\s+to|between|concerning)\s+[A-Z][^.;:)\n]{3,80})")
@@ -1120,6 +1122,7 @@ def auto_skip_check(job):
 _CL_RE = re.compile(r"^claude-([a-z]+)-(\d+(?:-\d+)*?)(?:-(\d{8}))?$")
 _GPT_RE = re.compile(r"^gpt-(\d+(?:\.\d+)*)(?:-([a-z]+))?$")
 _GEM_RE = re.compile(r"^gemini-(\d+(?:\.\d+)*)-([a-z]+)(?:-(minimal|low|medium|high|xhigh|max))?$")
+import council_url as CU   # noqa: E402  회차 5T — 인용 주소(뽑기·보내기 꼴·글·값 대조)
 import council_models as _CMOD   # noqa: E402  회차 5P — 내장 표 한 곳(현행 + 직전 1개 · 1-1)
 BUILTIN = _CMOD.BUILTIN     # 목록 파일이 없을 때(보급용) — 회차 5P 에서 현행화(옛 판·사라진 판 줄 정리 — 값은 council_models 한 곳)
 _EFF_ORDER = {"max": 0, "xhigh": 1, "high": 2, "medium": 3, "low": 4, "minimal": 5}
@@ -1451,7 +1454,7 @@ def extract_items(doc_path, text, translation=False):
         if not law or law in ("같은 법", "동법", "이 법", "법") or (law in ("법률", "령", "규칙") and len(cands) < 2):
             continue
         add("조문", m.start(), m.group(0).strip(), law=law, art=int(m.group(4)),
-            branch=int(m.group(5)) if m.group(5) else None, law_cands=cands)
+            branch=int(m.group(5)) if m.group(5) else None, law_cands=cands, ver=CLAW.marker(text, m.start(), m.end(), law))
     for m in TREATY_RE.finditer(text):
         frag = m.group(0).strip()
         if len(frag) >= 4:
@@ -1489,73 +1492,53 @@ def _norm_law(s):
     return re.sub(r"[\s·ㆍ「」]+", "", s or "")
 
 
+R5T_DEFAULT = {"law_history": {"enabled": True, "max_calls": 120, "event_dates": 2}, "law_dates": {"enabled": True, "max_items": 30}}
+
+
+def r5t_conf(name):
+    out = dict(R5T_DEFAULT.get(name) or {})
+    blk = (load_protocol().get("r5t") or {}).get(name)
+    if isinstance(blk, dict):
+        out.update(blk)
+    return out
+
+
+def _art_ko(art, br):
+    return f"제{art}조" + (f"의{br}" if br else "")
+
+
+def _ver_ko(v):
+    return f"{CLAW.show(v['ef'])} 시행 · 제{v['no']}호" if v.get("no") else f"{CLAW.show(v['ef'])} 시행"
+
+
 def check_statutes(items, oc, cache=None, timeout=25):
-    """조문 항목 → 법제처 DRF(lawSearch → MST → lawService XML) 로 법령·조문 존재 대조.
-       PASS = 현행 법령에 그 조문 있음(뒷받침 여부는 정독 몫) · WARN = 법령은 있으나 현행본에 그 조문 없음(옛 조문·오기 — 연혁 미확인)
-       · 법령명을 못 찾음/조회 실패 = 좌석으로 넘김(machine=None)."""
+    """조문 항목 → 법제처 DRF 로 법령·조문 존재 대조(시행 중인 판의 문언 · 회차 5T 부터 옛 조문은 그 당시 판으로).
+       PASS = 가리킨 판(표시가 없으면 현행)에 그 조문 있음(뒷받침 여부는 정독 몫)
+       WARN = 가리킨 판에 없음 · 표시가 없는데 현행에도 연혁에도 없음(오기 가능)
+       machine None + old = 표시 없는 옛 조문(현행에 없고 연혁에 있음 · 「구」만 있어 판을 모름) — 적용 시점은 사람이 정한다
+       machine None = 법령명을 못 찾음·조회 실패 → 좌석으로 넘김.
+       항목 칸: ver = council_law.marker 의 판 표시 · events = 질문의 사건 날짜(그때 문언이 현행과 다르면 알린다)."""
     cache = cache if cache is not None else {}
     for it in items:
         if it["type"] != "조문" or not oc:
             continue
-        law = it["law"]
+        law = re.sub(r"^\s*구\s+", "", it["law"])
         key = _norm_law(law)
         try:
-            for cand in (it.get("law_cands") or [law]):      # 회차 5E — 긴 법령명 후보를 긴 것부터 · 정확 일치가 나오면 그것으로 확정
+            cands = [c for c in (it.get("law_cands") or [law]) if " 구 " not in " " + c] or [law]
+            for cand in cands:                               # 회차 5E — 긴 법령명 후보를 긴 것부터 · 정확 일치가 나오면 그것으로 확정
                 ck = _norm_law(cand)
                 if ck not in cache:
                     _drf_law(cand, ck, oc, cache, timeout)
                 if cache[ck].get("found"):
                     if ck != key:
                         it["law"], it["law_long"] = cache[ck]["name"], True
-                        it["text"] = f"{cache[ck]['name']} 제{it['art']}조" + (f"의{it['branch']}" if it.get("branch") else "")
+                        it["text"] = f"{cache[ck]['name']} {_art_ko(it['art'], it.get('branch'))}"
                     law, key = cand, ck
                     break
             if key not in cache:
-                url = f"{_DRF}/lawSearch.do?" + urllib.parse.urlencode(
-                    {"OC": oc, "target": "law", "type": "XML", "display": "50", "query": law})
-                with urllib.request.urlopen(url, timeout=timeout) as r:
-                    root = ET.fromstring(r.read())
-                if root.tag != "LawSearch":
-                    raise ValueError("결과 블록 없음")
-                cands = [(e.findtext("법령명한글") or "", e.findtext("법령일련번호") or "", e.findtext("현행연혁코드") or "")
-                         for e in root.iter("law")]
-                ex = [c for c in cands if _norm_law(c[0]) == key and (c[2] or "현행") == "현행"] or \
-                     [c for c in cands if _norm_law(c[0]) == key]
-                if not ex:
-                    cache[key] = dict(err="", found=False, cands=[c[0] for c in cands[:3]])
-                else:
-                    mst = ex[0][1]
-                    with urllib.request.urlopen(f"{_DRF}/lawService.do?" + urllib.parse.urlencode(
-                            {"OC": oc, "target": "law", "type": "XML", "MST": mst}), timeout=60) as r:
-                        lroot = ET.fromstring(r.read())
-                    arts = {}
-                    for u in lroot.iter("조문단위"):
-                        if (u.findtext("조문여부") or "조문").strip() != "조문":
-                            continue
-                        no = (u.findtext("조문번호") or "").strip()
-                        br = (u.findtext("조문가지번호") or "").strip()
-                        arts[(int(no) if no.isdigit() else no, int(br) if br.isdigit() else None)] = \
-                            (u.findtext("조문제목") or "").strip()
-                    cache[key] = dict(err="", found=True, name=ex[0][0], mst=mst, arts=arts,
-                                      txt=law_article_texts(lroot, int(r5k_conf("verify_bundle").get("art_chars") or 600)))   # 회차 5K — 조문 원문(같은 호출)
-            c = cache[key]
-            if not c.get("found"):
-                it["machine"] = None
-                it["machine_note"] = "법제처에서 법령명 정확 일치 없음" + (f"(후보 {', '.join(c['cands'])})" if c.get("cands") else "")
-                continue
-            ttl = c["arts"].get((it["art"], it.get("branch")))
-            url = f"https://www.law.go.kr/법령/{c['name']}/제{it['art']}조" + (f"의{it['branch']}" if it.get("branch") else "")
-            if ttl is not None:
-                at = (c.get("txt") or {}).get((it["art"], it.get("branch")))
-                if at:
-                    it["art_text"] = at                     # 회차 5K — 검증대장 입력 묶음(내용 대조용)
-                it.update(machine="PASS", machine_note=f"법제처 현행 「{c['name']}」 제{it['art']}조"
-                          + (f"의{it['branch']}" if it.get('branch') else "") + (f"({ttl})" if ttl else "") + " 실재",
-                          url=url, client="law_go_kr")
-            else:
-                it.update(machine="WARN", machine_note=f"법제처 현행 「{c['name']}」 에 제{it['art']}조"
-                          + (f"의{it['branch']}" if it.get('branch') else "") + " 없음 — 옛 조문·오기 가능(연혁 미확인)",
-                          url=url, client="law_go_kr")
+                _drf_law(law, key, oc, cache, timeout)
+            _judge_statute(it, cache[key], cands, law, oc, cache, timeout)
         except Exception as e:
             it["machine"] = None
             it["machine_note"] = f"법제처 조회 실패({type(e).__name__})"
@@ -1563,35 +1546,171 @@ def check_statutes(items, oc, cache=None, timeout=25):
     return items
 
 
+def _judge_statute(it, c, cands, law, oc, cache, timeout):
+    """찾은 법령(또는 폐지·개명된 이름) 하나와 조문 하나 → it 에 machine·machine_note·url·art_text."""
+    art, br, ver, ko = it["art"], it.get("branch"), it.get("ver"), _art_ko(it["art"], it.get("branch"))
+    hc = r5t_conf("law_history")
+    hist_on, lim = _truthy(hc.get("enabled", True)), int(hc.get("max_calls") or 120)
+    chars = int(r5k_conf("verify_bundle").get("art_chars") or 600)
+    renamed = ""
+    if not c.get("found"):
+        old = CLAW.find_old_name(cands, oc, cache, timeout, lim) if hist_on and "cands" in c else None
+        if not old:
+            it["machine"] = None
+            it["machine_note"] = "법제처에서 법령명 정확 일치 없음" + (f"(후보 {', '.join(c['cands'])})" if c.get("cands") else "")
+            return
+        if _norm_law(old["name"]) != _norm_law(it["law"]):
+            it["law"], it["law_long"], it["text"] = old["name"], True, f"{old['name']} {ko}"
+        renamed, lid, ttl, cur_txt = old["name"], old["lid"], None, None
+    else:
+        lid, ttl, cur_txt = c.get("lid"), c["arts"].get((art, br)), (c.get("txt") or {}).get((art, br))
+    name = renamed or c["name"]
+    url = f"https://www.law.go.kr/법령/{name}/{ko}"
+    h = CLAW.History(lid, oc, cache, timeout, lim) if hist_on and lid else None
+
+    def done(machine, note, text=None, **kw):
+        it.update(machine=machine, machine_note=note, url=url, client="law_go_kr", **kw)
+        if text:
+            it["art_text"] = text
+    ti = lambda t: f"({t})" if t else ""                     # noqa: E731
+    if h and renamed and not (ver and ver["kind"] != "old"):   # 폐지·개명 전 이름 — 그 이름을 쓰던 마지막 판
+        vs = [v for v in h.versions() if _norm_law(v["name"]) == _norm_law(renamed)]
+        a = h.article(vs[-1], art, br)
+        now = h.versions()[-1]["name"]
+        tail = f"「{renamed}」은 {'지금 「' + now + '」' if _norm_law(now) != _norm_law(renamed) else '현행 법령에 없음'}"
+        if a:
+            return done("PASS", f"옛 법령 「{renamed}」({_ver_ko(vs[-1])}) {ko}{ti(a['title'])} 실재 · {tail}",
+                        f"[{_ver_ko(vs[-1])} 판 「{renamed}」] {a['text'][:chars]}")
+        return done("WARN", f"옛 법령 「{renamed}」 마지막 판({_ver_ko(vs[-1])})에 {ko} 없음 · {tail}")
+    if h and ver and ver["kind"] != "old":                   # 판 표시가 있음 — 그 판으로
+        v, why = h.pick(ver)
+        if not v:
+            return done("WARN" if ver["kind"] in ("before", "by") and "법제처 연혁에 없음" in why else None,
+                        f"「{name}」 {why}" + (f" · 현행에는 {ko}{ti(ttl)} 있음" if ttl is not None else ""))
+        a = h.article(v, art, br)
+        if not a:
+            return done("WARN", f"당시 법령 「{v['name']}」({_ver_ko(v)})에 {ko} 없음" + (f" · 현행에는 {ko}{ti(ttl)} 있음" if ttl is not None else ""))
+        cmp_ = (" · 현행에는 없음" if ttl is None else
+                "" if not cur_txt or CLAW.same_text(a["text"][:len(cur_txt)], cur_txt) else f" · 현행 {ko}{ti(ttl)}와 문언이 다름")
+        return done("PASS", f"당시 법령 「{v['name']}」({_ver_ko(v)}) {ko}{ti(a['title'])} 실재{cmp_}" + (f" · ⚠ {why}" if why else ""),
+                    f"[{_ver_ko(v)} 판] {a['text'][:chars]}")
+    if h and ver:                                            # 「구」만 있음 — 현행과 다른 마지막 판
+        got = h.last_seen(art, br, cur_txt) if ttl is None or cur_txt is None or len(cur_txt) < chars else h.last_seen(art, br, h.article(_cur_ver(h, c), art, br)["text"])
+        if got:
+            v, a, nx = got
+            return done(None, f"「구」 판 표시가 없음 — 현행과 다른 마지막 판({_ver_ko(v)}) {ko}{ti(a['title'])}" + _until(nx) + " · 어느 때 법인지 개정일을 적을 것",
+                        f"[{_ver_ko(v)} 판] {a['text'][:chars]}", old=True)
+        if ttl is None:
+            return done("WARN", f"법제처 현행·연혁 「{name}」 어디에도 {ko} 없음 — 오기 가능")
+        return done("PASS", f"법제처 「{name}」 {ko}{ti(ttl)} 실재 · 「구」라고 했으나 문언이 바뀐 적 없음", cur_txt)
+    if ttl is not None:
+        note, text = f"법제처 현행 「{name}」 {ko}{ti(ttl)} 실재", cur_txt
+        for d in (it.get("events") or []) if h and cur_txt else []:       # 사건 날짜 당시 문언
+            if d >= (c.get("ef") or "0"):
+                continue
+            v, why = h.pick(dict(kind="asof", d=d, no=""))
+            a = h.article(v, art, br) if v else None
+            if v and not a:
+                note += f" · ⚠ 사건 날짜 {CLAW.show(d)} 당시 판({_ver_ko(v)})에는 {ko} 없음 — 적용 법령 확인"
+            elif a and not CLAW.same_text(a["text"][:len(cur_txt)], cur_txt):
+                note += f" · ⚠ 사건 날짜 {CLAW.show(d)} 당시 판({_ver_ko(v)})은 문언이 다름{ti(a['title'])} — 적용 법령 확인" + (f"({why})" if why else "")
+                text = f"{text} ‖ [{_ver_ko(v)} 판] {a['text'][:chars]}"
+        return done("PASS", note, text)
+    if not h:
+        return done("WARN", f"법제처 현행 「{name}」 에 {ko} 없음 — 옛 조문·오기 가능(연혁 미확인)")
+    for d in reversed(it.get("events") or []):               # 현행에 없음 — 사건 날짜 당시 판에 있으면 그 판으로
+        v, why = h.pick(dict(kind="asof", d=d, no=""))
+        a = h.article(v, art, br) if v else None
+        if a:
+            return done("PASS", f"사건 날짜 {CLAW.show(d)} 당시 법령 「{v['name']}」({_ver_ko(v)}) {ko}{ti(a['title'])} 실재 · 현행에는 없음 — 옛 조문임을 적을 것"
+                        + (f" · ⚠ {why}" if why else ""), f"[{_ver_ko(v)} 판] {a['text'][:chars]}")
+    got = h.last_seen(art, br)
+    if got:
+        v, a, nx = got
+        return done(None, f"현행에는 없는 옛 조문 — 「{v['name']}」({_ver_ko(v)}) {ko}{ti(a['title'])}" + _until(nx) + " · 적용 시점 확인",
+                    f"[{_ver_ko(v)} 판] {a['text'][:chars]}", old=True)
+    return done("WARN", f"법제처 현행·연혁 「{name}」 어디에도 {ko} 없음 — 오기 가능")
+
+
+def _until(nx):
+    return f" · {CLAW.show(nx['ef'])} 시행 판부터 없거나 바뀜" if nx else ""
+
+
+def _cur_ver(h, c):
+    return next((v for v in h.versions() if v["mst"] == c.get("mst") and v["ef"] == c.get("ef")), h.versions()[-1])
+
+
 def _drf_law(law, key, oc, cache, timeout=25):
-    """법령명 하나 → cache[key](found · name · mst · arts) — 회차 5E 후보 확정용(check_statutes 본문과 같은 길)."""
+    """법령명 하나 → cache[key](found · name · mst · lid · ef · arts · txt) — 현행 판. 본문은 시행일을 붙여 받는다
+       (회차 5T — MST 만 주면 시행 중인 문언과 다를 수 있다: 상법 현행 11개 조 · 12-24 실측). 「삭제」된 조는 없는 조로 본다."""
     url = f"{_DRF}/lawSearch.do?" + urllib.parse.urlencode(
-        {"OC": oc, "target": "law", "type": "XML", "display": "50", "query": law})
+        {"OC": oc, "target": "law", "type": "XML", "display": "100", "query": law})
     with urllib.request.urlopen(url, timeout=timeout) as r:
         root = ET.fromstring(r.read())
     if root.tag != "LawSearch":
         raise ValueError("결과 블록 없음")
-    cands = [(e.findtext("법령명한글") or "", e.findtext("법령일련번호") or "", e.findtext("현행연혁코드") or "")
-             for e in root.iter("law")]
-    ex = [c for c in cands if _norm_law(c[0]) == key and (c[2] or "현행") == "현행"] or \
-         [c for c in cands if _norm_law(c[0]) == key]
+    rows = list(root.iter("law"))
+    nm = lambda e: e.findtext("법령명한글") or ""               # noqa: E731
+    ex = [e for e in rows if _norm_law(nm(e)) == key and (e.findtext("현행연혁코드") or "현행") == "현행"] or \
+         [e for e in rows if _norm_law(nm(e)) == key]
     if not ex:
-        cache[key] = dict(err="", found=False, cands=[c[0] for c in cands[:3]])
+        cache[key] = dict(err="", found=False, cands=[nm(e) for e in rows[:3]])
         return cache[key]
-    mst = ex[0][1]
-    with urllib.request.urlopen(f"{_DRF}/lawService.do?" + urllib.parse.urlencode(
-            {"OC": oc, "target": "law", "type": "XML", "MST": mst}), timeout=60) as r:
+    mst, ef = ex[0].findtext("법령일련번호") or "", (ex[0].findtext("시행일자") or "").strip()
+    q = {"OC": oc, "target": "eflaw", "type": "XML", "MST": mst, "efYd": ef} if re.fullmatch(r"\d{8}", ef) else \
+        {"OC": oc, "target": "law", "type": "XML", "MST": mst}
+    with urllib.request.urlopen(f"{_DRF}/lawService.do?" + urllib.parse.urlencode(q), timeout=60) as r:
         lroot = ET.fromstring(r.read())
+    if lroot.tag != "법령":
+        raise ValueError("법령 본문 아님")
+    txt = law_article_texts(lroot, int(r5k_conf("verify_bundle").get("art_chars") or 600))     # 회차 5K — 조문 원문(같은 호출)
     arts = {}
     for u in lroot.iter("조문단위"):
         if (u.findtext("조문여부") or "조문").strip() != "조문":
             continue
         no = (u.findtext("조문번호") or "").strip()
         br = (u.findtext("조문가지번호") or "").strip()
-        arts[(int(no) if no.isdigit() else no, int(br) if br.isdigit() else None)] = (u.findtext("조문제목") or "").strip()
-    cache[key] = dict(err="", found=True, name=ex[0][0], mst=mst, arts=arts,
-                      txt=law_article_texts(lroot, int(r5k_conf("verify_bundle").get("art_chars") or 600)))   # 회차 5K
+        k = (int(no) if no.isdigit() else no, int(br) if br.isdigit() else None)
+        if CLAW.is_deleted(txt.get(k)):
+            continue
+        arts[k] = (u.findtext("조문제목") or "").strip()
+    cache[key] = dict(err="", found=True, name=nm(ex[0]), mst=mst, lid=(ex[0].findtext("법령ID") or "").strip(), ef=ef, arts=arts, txt=txt)
     return cache[key]
+
+
+def check_law_dates(texts, oc, cache, timeout=25):
+    """{좌석: 글} 의 「○○법은 2016. 5. 29. 공포 · 2016. 11. 30. 시행」 → [dict(key, seats, state, note)] — 법제처 연혁의 공포일·공포번호·시행일과 대조.
+       법령명이 확인되지 않은 것은 항목으로 만들지 않는다(「방법은 … 시행」 같은 헛걸림)."""
+    c = r5t_conf("law_dates")
+    if not oc or not _truthy(c.get("enabled", True)):
+        return []
+    lim = int(r5t_conf("law_history").get("max_calls") or 120)
+    out = {}
+    for seat, t in texts.items():
+        for it in CLAW.date_claims(t, _LAW_WORDS_RE)[:int(c.get("max_items") or 30)]:
+            try:
+                hit = None
+                for cand in it["names"]:
+                    ck = _norm_law(cand)
+                    if ck not in cache:
+                        _drf_law(cand, ck, oc, cache, timeout)
+                    if cache[ck].get("found"):
+                        hit = dict(name=cache[ck]["name"], lid=cache[ck].get("lid"))
+                        break
+                if not hit and len(it["names"]) == 1:
+                    hit = CLAW.find_old_name(it["names"], oc, cache, timeout, lim)
+                if not hit or not hit.get("lid"):
+                    continue
+                key = f"{hit['name']} {CLAW.show(it['d'])}" + (f" 제{it['no']}호" if it["no"] else "") + f" {it['what']}"
+                if key not in out:
+                    st, note = CLAW.check_date(CLAW.History(hit["lid"], oc, cache, timeout, lim), it)
+                    out[key] = dict(kind="법령 날짜", key=key, seats=[], state=st, note=note)
+                out[key]["seats"].append(seat)
+            except Exception as e:
+                cache.setdefault("#date_err", type(e).__name__)
+    for x in out.values():
+        x["seats"] = list(dict.fromkeys(x["seats"]))
+    return list(out.values())
 
 
 def check_cases(items, oc, mcpdir=""):
@@ -2845,18 +2964,29 @@ def machine_check_rows(job, rows, oc="", mcpdir=""):
         except Exception:
             pass
     st_items, doi_items = [], []
+    evs = CLAW.event_dates(job.get("question") or "", int(r5t_conf("law_history").get("event_dates") or 0))
     for i, r in enumerate(rows):
         for m, law, cands in statute_hits(r["basis"]):          # 회차 5E — 띄어 쓴 긴 법령명(DRF 로 확정)
             if law and law not in ("같은 법", "동법", "이 법", "법") and not (law in ("법률", "령", "규칙") and len(cands) < 2):
                 st_items.append(dict(type="조문", row=i, text=m.group(0).strip(), law=law, art=int(m.group(4)),
-                                     branch=int(m.group(5)) if m.group(5) else None, law_cands=cands))
+                                     branch=int(m.group(5)) if m.group(5) else None, law_cands=cands,
+                                     ver=CLAW.marker(r["basis"], m.start(), m.end(), law), events=evs))
+        for la in dict.fromkeys(CU.law_article(u) for u in row_urls(r["basis"])):      # 회차 5T — 법제처 조문 주소는 없는 조문도 200 → DRF 로
+            if la and not any(x["row"] == i and _norm_law(x["law"]) == _norm_law(la[0]) and (x["art"], x["branch"]) == la[1:] for x in st_items):
+                st_items.append(dict(type="조문", row=i, text=f"{la[0]} {_art_ko(*la[1:])}", law=la[0], art=la[1], branch=la[2], law_cands=[la[0]]))
         for m in DOI_RE.finditer(r["basis"]):
             doi_items.append(dict(type="서지", row=i, doi=m.group(0).rstrip(".,;"), text=m.group(0)))
     if st_items and oc:
         try:
-            check_statutes(st_items, oc)
+            check_statutes(st_items, oc, job.setdefault("_drf_cache", {}))
         except Exception:
             pass
+    dates = {}
+    for i, r in enumerate(rows):
+        try:
+            dates[i] = check_law_dates({"": f"{r['claim']}\n{r['basis']}"}, oc, job.setdefault("_drf_cache", {}))
+        except Exception:
+            dates[i] = []
     if doi_items:
         try:
             check_dois(doi_items)
@@ -2866,13 +2996,17 @@ def machine_check_rows(job, rows, oc="", mcpdir=""):
     if r5e_on(job, "url_check"):                        # 회차 5E — 근거 칸 URL 이 열리는지만(본문 판단 0)
         allu = [u for r in rows for u in row_urls(r["basis"])]
         if allu:
+            want = {}
+            for r in rows:                              # 회차 5T — 그 행 주장의 날짜·수치·권호가 연 쪽에 있는지
+                for u in row_urls(r["basis"]):
+                    want.setdefault(u, set()).update(v for v in uv_values(r["claim"]) if not v.startswith("c:"))
             try:
-                url_res = check_urls(allu, r5e_conf("url_check"), job.setdefault("_url_cache", {}))
+                url_res = _check_urls_want(allu, r5e_conf("url_check"), job.setdefault("_url_cache", {}), want)
             except Exception as e:
                 job["url_check_err"] = type(e).__name__
     for i, r in enumerate(rows):
         r["urls"] = [dict(url=u, **url_res[u]) for u in dict.fromkeys(row_urls(r["basis"])) if u in url_res]
-        r["route"] = bool(ext(r["basis"]) or any(it["row"] == i for it in st_items) or any(it["row"] == i for it in doi_items))
+        r["route"] = bool(ext(r["basis"]) or any(it["row"] == i for it in st_items) or any(it["row"] == i for it in doi_items) or dates.get(i))
         res = []
         for no in ext(r["basis"]):
             c = known.get(no)
@@ -2881,11 +3015,16 @@ def machine_check_rows(job, rows, oc="", mcpdir=""):
         for it in st_items:
             if it["row"] == i:
                 v = "PASS" if it.get("machine") == "PASS" else ("FAIL" if it.get("machine") == "WARN" else None)
-                res.append((v, f"{it['text']} {'현행 실재' if v == 'PASS' else '현행본에 없음' if v == 'FAIL' else '조회 안 됨'}"))
+                note = str(it.get("machine_note") or "")
+                word = "현행 실재" if v == "PASS" else "현행본에 없음" if v == "FAIL" else "조회 안 됨"
+                if it.get("old") or it.get("ver") or "⚠" in note or "당시" in note or "옛 " in note or "어디에도" in note:
+                    word = note                          # 회차 5T — 옛 조문·당시 판은 어느 판에서 확인했는지 그대로
+                res.append((v, f"{it['text']} {word}"))
         for it in doi_items:
             if it["row"] == i:
                 v = it.get("machine") if it.get("machine") in ("PASS", "FAIL") else None
                 res.append((v, f"DOI {it['doi']} {'실재' if v == 'PASS' else '없음' if v == 'FAIL' else '조회 안 됨'}"))
+        res += [(x["state"], f"{x['key']}: {x['note']}") for x in dates.get(i) or []]
         if any(v == "FAIL" for v, _ in res):
             r["check"] = "기계 FAIL — " + " · ".join(t for v, t in res if v == "FAIL")
         elif res and all(v == "PASS" for v, _ in res):
@@ -2905,7 +3044,7 @@ def evidence_md(rows):
     def cl(s):
         return str(s or "").replace("|", "/").replace("\n", " ")
     L = ["", "## 주장별 근거 대조표", "",
-         "> 기계 검증 = 법제처 사건번호 · 법제처 DRF 조문(현행 실재) · doi.org(핸들 실재)만 · URL·서지·그 밖 = 「미검증」 · "
+         "> 기계 검증 = 법제처 사건번호 · 법제처 DRF 조문(현행 또는 인용이 가리킨 당시 판에 실재) · doi.org(핸들 실재)만 · URL·서지·그 밖 = 「미검증」 · "
          "「결론 의존」 = 1. 결론이 기대는 주장 · 「반박 다툼」 = 교차 반박에서 다툰 주장", "",
          "| # | 주장 | 말한 좌석 | 근거 | 기계 검증 | 결론 의존 | 반박 다툼 |", "|---|---|---|---|---|---|---|"]
     for i, r in enumerate(rows, 1):
@@ -3032,8 +3171,8 @@ def relabel_refs(s, me, letters, by_seat):
 #   ② report_effort — 종합 단계 노력(이번 질의만 · 호출자 features.report_effort · 규약 r5e.report_effort.value.<모드> · 비면 config report.effort).
 #   ③ 근거 문구 — 「⚠ 근거 미확인 n건」을 「기계 확인 실패 m(없는 번호·조문·DOI)」·「기계 확인 안 됨 n(대조 경로 없음·조회 안 됨)」으로 나눈다.
 #      실패가 있으면 결론 머리에 먼저. 표의 모든 주장이 대조 경로 없음이면 표 대신 1줄.
-#   ④ URL 기계 확인 — 근거 칸 URL 을 HEAD(405·501 이면 GET) 1회로 「열림·안 열림」만(본문 판단 0 · 같은 URL 한 번 · 시간 상한 ·
-#      내부 주소·사설망 제외 · 차단 목록·robots 차단·봇 확인 응답은 「확인 안 함 — 차단」). 「열림」 ≠ 「주장이 맞다」.
+#   ④ URL 기계 확인 — 근거 칸 URL 이 열리는지(HEAD → 안 되면 GET · 같은 URL 한 번 · 시간 상한 · 내부 주소·사설망 제외 ·
+#      봇 확인 응답은 「확인 안 함 — 차단」) · 회차 5T: 같은 행 주장의 날짜·수치·권호가 그 쪽에 있는지까지. 「열림」·「값 있음」 ≠ 「주장이 맞다」.
 #   ⑤ 긴 법령명 — 띄어 쓴 법령명(「상고심절차에 관한 특례법 제4조」)은 앞 낱말을 붙인 후보를 긴 것부터 법제처 DRF 법령명 조회로 확정
 #      (5B M9 조문 길 extract_items·check_statutes 와 근거 대조표가 같은 함수).
 #   ⑥ 시험 경로 replay — 호출자 track=TEST 이고 features.replay=<run id> 이면 그 run 의 좌석 답(·반박·검증대장)을 다시 쓴다(좌석 호출 0 ·
@@ -3042,8 +3181,8 @@ R5E_DEFAULT = {
     "rebut_start": {"value": {}},                     # 비면 parallel(5D 동작)
     "report_effort": {"value": {}},                   # 비면 config report.effort
     "evidence_split": {"enabled": {"default": True}},
-    "url_check": {"enabled": {"default": True}, "timeout": 8, "budget": 60, "max_urls": 20, "workers": 4,
-                  "blocked_hosts": ["lawprofessors.or.kr"], "robots": True},
+    "url_check": {"enabled": {"default": True}, "timeout": 20, "budget": 120, "max_urls": 60, "workers": 8, "per_host": 2,
+                  "values": True, "body_mb": 8, "blocked_hosts": [], "robots": False},
 }
 OPTS = ("rebut_start", "report_effort", "replay", "replay_upto", "synth_effort", "targeted_rule", "replay_fresh")
 REBUT_STARTS = ("parallel", "after_verify")
@@ -3312,7 +3451,7 @@ def evidence_md_split(rows):
                 f"> 주장 {len(rows)}건 — 모두 기계 대조 경로 없음(사건번호·조문·DOI 없음) · {url_line} — "
                 "「열림」은 주소가 열렸다는 것이지 주장이 맞다는 뜻이 아니다 · 근거는 본문 각주·URL 로 직접 확인\n")
     L = ["", "## 주장별 근거 대조표", "",
-         "> 기계 검증 = 법제처 사건번호 · 법제처 DRF 조문(현행 실재) · doi.org(핸들 실재) · URL = 열리는지만(「열림」은 주장 확인이 아니다) · "
+         "> 기계 검증 = 법제처 사건번호 · 법제처 DRF 조문(현행 또는 인용이 가리킨 당시 판에 실재) · 법령 공포일·시행일 · doi.org(핸들 실재) · URL = 열리는지와 주장 값이 그 쪽에 있는지(「열림」·「값 있음」은 주장 확인이 아니다) · "
          "「결론 의존」 = 1. 결론이 기대는 주장 · 「반박 다툼」 = 교차 반박에서 다툰 주장", "",
          "| # | 주장 | 말한 좌석 | 근거 | 기계 검증 | 결론 의존 | 반박 다툼 |", "|---|---|---|---|---|---|---|"]
     for i, r in enumerate(rows, 1):
@@ -3390,74 +3529,148 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _open_once(url, timeout):
-    """HEAD 1회 · 405·501 이면 GET 1회(본문은 읽지 않음) → (상태 코드, 최종 주소, 봇 확인 응답 여부)."""
+    """HEAD 1회 · 열리지 않으면 GET 1회(본문은 읽지 않음) → (상태 코드, 최종 주소, 봇 확인 응답 여부).
+       회차 5T — HEAD 에 404·403 을 주고 GET 은 여는 곳이 있다(law.go.kr 은 모든 HEAD 가 404 · 12-24 실측) → 4xx·5xx 면 GET 으로 다시."""
     op = urllib.request.build_opener(_SafeRedirect)
     for method in ("HEAD", "GET"):
-        req = urllib.request.Request(url, method=method, headers={"User-Agent": URL_UA, "Accept": "*/*"})
+        req = urllib.request.Request(CU.to_uri(url), method=method, headers={"User-Agent": URL_UA, "Accept": "*/*"})
         try:
             with op.open(req, timeout=timeout) as r:
                 return r.status, r.geturl(), False
         except urllib.error.HTTPError as e:
-            bot = (e.headers or {}).get("cf-mitigated", "") == "challenge" or \
-                  (e.code in (403, 429, 503) and "cloudflare" in str((e.headers or {}).get("Server", "")).lower())
-            if e.code in (405, 501) and method == "HEAD":
+            bot = _bot_response(e)
+            if method == "HEAD" and not bot and e.code != 429:
                 continue
             return e.code, e.geturl() if hasattr(e, "geturl") else url, bot
     return 0, url, False
 
 
-def check_urls(urls, conf=None, cache=None):
-    """URL 목록 → {url: dict(state 열림/안 열림/확인 안 함, code, final, note)}. 본문 판단 0 · 같은 URL 한 번 · 시간 상한."""
+def _bot_response(e):
+    h = e.headers or {}
+    return h.get("cf-mitigated", "") == "challenge" or (e.code in (403, 429, 503) and "cloudflare" in str(h.get("Server", "")).lower())
+
+
+def _fetch_page(url, timeout, cap):
+    """GET 1회 · 본문까지(앞 cap 바이트) → (상태 코드, 최종 주소, 봇 확인 응답 여부, 형식, 본문)."""
+    op = urllib.request.build_opener(_SafeRedirect)
+    req = urllib.request.Request(CU.to_uri(url), headers={"User-Agent": URL_UA, "Accept": "*/*"})
+    try:
+        with op.open(req, timeout=timeout) as r:
+            return r.status, r.geturl(), False, r.headers.get("Content-Type") or "", r.read(cap)
+    except urllib.error.HTTPError as e:
+        return e.code, e.geturl() if hasattr(e, "geturl") else url, _bot_response(e), "", b""
+
+
+def _value_note(found, miss):
+    return (f"주장 값 {len(found)}/{len(found) + len(miss)} 있음" + (f" · 쪽에서 못 찾음 {', '.join(_uv_show(v) for v in miss[:3])}" if miss else ""))
+
+
+def check_urls(urls, conf=None, cache=None, want=None):
+    """URL 목록 → {url: dict(state 열림/안 열림/확인 안 함, code, final, note[, found, miss])} · 같은 URL 한 번 · 시간 상한.
+       want = {url: 주장의 값 열쇠 집합}(회차 5T) — 그 쪽 글에 날짜·수치·권호가 실제로 있는지까지 본다. 있어도 「주장이 맞다」는 아니다."""
     import concurrent.futures
     c = dict(R5E_DEFAULT["url_check"])
     c.update(conf or {})
     cache = cache if cache is not None else {}
-    timeout, budget = float(c.get("timeout") or 8), float(c.get("budget") or 60)
-    todo = []
+    want = {u: v for u, v in (want or {}).items() if v and not CU.is_law_host(u)} if _truthy(c.get("values", True)) else {}
+    timeout, budget = float(c.get("timeout") or 20), float(c.get("budget") or 120)
+    cap = int(float(c.get("body_mb") or 8) * 1024 * 1024)
+    todo, gates = [], {}
     for u in urls:
-        if u in cache or u in todo:
+        if (u in cache and not (want.get(u) and cache[u].get("state") == "열림" and "found" not in cache[u])) or u in todo:
             continue
         p = urllib.parse.urlsplit(u)
         host = p.hostname or ""
         if p.scheme not in ("http", "https") or not host:
             cache[u] = dict(state="확인 안 함", code=0, final="", note="주소 꼴 아님")
         elif _host_blocked(host, c.get("blocked_hosts")):
-            cache[u] = dict(state="확인 안 함", code=0, final="", note="차단 — 봇 확인·robots 차단 사이트 목록")
+            cache[u] = dict(state="확인 안 함", code=0, final="", note="차단 — 열지 않을 사이트 목록")
         elif _host_internal(host):
             cache[u] = dict(state="확인 안 함", code=0, final="", note="내부 주소")
-        elif len(todo) >= int(c.get("max_urls") or 20):
+        elif len(todo) >= int(c.get("max_urls") or 60):
             cache[u] = dict(state="확인 안 함", code=0, final="", note="URL 수 상한")
         else:
             todo.append(u)
+            gates.setdefault(host, threading.Semaphore(max(1, int(c.get("per_host") or 2))))
     t0 = time.time()
 
     def one(u):
+        with gates[urllib.parse.urlsplit(u).hostname or ""]:      # 한 사이트에 몰리지 않게
+            return _one(u)
+
+    def _one(u):
         if time.time() - t0 > budget:
             return u, dict(state="확인 안 함", code=0, final="", note="시간 상한")
-        if c.get("robots", True) and not _robots_ok(u, min(timeout, 5.0)):
+        if _truthy(c.get("robots", False)) and not _robots_ok(u, min(timeout, 5.0)):
             return u, dict(state="확인 안 함", code=0, final="", note="차단 — robots")
+        ctype, body = "", b""
+        read = bool(want.get(u)) or CU.is_law_host(u)
         try:
-            code, final, bot = _open_once(u, timeout)
+            if read:
+                code, final, bot, ctype, body = _fetch_page(u, timeout, cap)
+            else:
+                code, final, bot = _open_once(u, timeout)
         except Exception as e:
             return u, dict(state="안 열림", code=0, final="", note=f"연결 실패({type(e).__name__})")
         if bot:
             return u, dict(state="확인 안 함", code=code, final=final, note=f"차단 — 봇 확인 응답 {code}")
-        if 200 <= code < 400:
-            return u, dict(state="열림", code=code, final=final, note=(f"{code}" + (" → 다른 주소" if final and final != u else "")))
-        return u, dict(state="안 열림", code=code, final=final, note=f"{code}")
+        if not 200 <= code < 400:
+            return u, dict(state="안 열림", code=code, final=final, note=f"{code}")
+        if CU.not_found_page(u, body):
+            return u, dict(state="안 열림", code=code, final=final, note="법제처에 그 자료 없음")
+        res = dict(state="열림", code=code, final=final, note=(f"{code}" + (" → 다른 주소" if final and final not in (u, CU.to_uri(u)) else "")))
+        if want.get(u):
+            txt = CU.page_text(body, ctype)
+            if len(re.sub(r"\s+", "", txt)) < 300:
+                res["note"] += " · 쪽 글을 읽지 못해 값 대조 못 함"
+            else:
+                res["found"], res["miss"] = CU.match_values(want[u], txt, uv_values)
+                res["note"] += " · " + _value_note(res["found"], res["miss"])
+        return u, res
     if todo:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=int(c.get("workers") or 4)) as ex:
+        ex = concurrent.futures.ThreadPoolExecutor(max_workers=int(c.get("workers") or 8))
+        try:
             futs = [ex.submit(one, u) for u in todo]
             for f in concurrent.futures.as_completed(futs, timeout=budget + timeout + 10):
                 u, r = f.result()
                 cache[u] = r
+        except concurrent.futures.TimeoutError:
+            pass                                               # 끝난 것까지만 — 나머지는 아래에서 「시간 상한」
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
     for u in todo:
         cache.setdefault(u, dict(state="확인 안 함", code=0, final="", note="시간 상한"))
     return cache
 
 
+def _check_urls_want(urls, conf, cache, want):
+    """check_urls 를 값 대조와 함께 — 회귀가 세 인자짜리 가짜로 바꿔 끼우면 그 가짜를 그대로."""
+    import inspect
+    fn = check_urls
+    if "want" in inspect.signature(fn).parameters:
+        return fn(urls, conf, cache, want=want)
+    return fn(urls, conf, cache)
+
+
 def row_urls(basis):
-    return [u.rstrip(").,;」』>") for u in re.findall(r"https?://[^\s|)<>」』\"]+", basis or "")]
+    return CU.extract(basis)
+
+
+def url_values(text):
+    """주소마다 같은 문장(표는 같은 행)의 값 열쇠 → {url: 집합}. 주소 글자 안의 숫자는 세지 않는다."""
+    out = {}
+    for ln in re.split(r"\n+", text or ""):
+        us = CU.extract(ln)
+        if not us:
+            continue
+        for s in ([ln] if ln.strip().startswith("|") else re.split(r"(?<=[다요음함]\.)\s+(?!https?://|\(|\[)", ln)):
+            su = CU.extract(s)
+            bare = s
+            for u in sorted(set(su), key=len, reverse=True):
+                bare = bare.replace(u, " ")
+            for u in su:
+                out.setdefault(u, set()).update(v for v in uv_values(bare) if not v.startswith("c:"))
+    return out
 
 
 # ---------- ⑤ 긴 법령명
@@ -3594,16 +3807,22 @@ def pre_check(job, texts, oc="", conf=None):
         for m, law, cands in statute_hits(t or ""):
             if not law or law in _SKIP_LAW or (law in ("법률", "령", "규칙") and len(cands) < 2):
                 continue
-            key = f"{law} 제{m.group(4)}조" + (f"의{m.group(5)}" if m.group(5) else "")
+            ver = CLAW.marker(t, m.start(), m.end(), law)
+            key = (f"{law} 제{m.group(4)}조" + (f"의{m.group(5)}" if m.group(5) else "") + (f"({CLAW.ver_label(ver)})" if ver else ""))
             it = items.setdefault(("조문", key), dict(kind="조문", key=key, seats=[], law=law, art=int(m.group(4)),
                                                      branch=int(m.group(5)) if m.group(5) else None, law_cands=cands,
-                                                     text=m.group(0).strip()))
+                                                     text=m.group(0).strip(), ver=ver))
             it["seats"].append(k)
         for m in DOI_RE.finditer(t or ""):
             d = m.group(0).rstrip(".,;")
             items.setdefault(("DOI", d), dict(kind="DOI", key=d, seats=[]))["seats"].append(k)
         for u in dict.fromkeys(row_urls(t or "")):
             items.setdefault(("URL", u), dict(kind="URL", key=u, seats=[]))["seats"].append(k)
+            la = CU.law_article(u)                      # 회차 5T — 법제처 조문 주소는 없는 조문도 열리므로 조문 항목으로도
+            if la:
+                key = f"{la[0]} {_art_ko(*la[1:])}"
+                items.setdefault(("조문", key), dict(kind="조문", key=key, seats=[], law=la[0], art=la[1], branch=la[2],
+                                                    law_cands=[la[0]], text=key, ver=None))["seats"].append(k)
     for it in items.values():
         it["seats"] = list(dict.fromkeys(it["seats"]))
     rows = list(items.values())
@@ -3613,8 +3832,9 @@ def pre_check(job, texts, oc="", conf=None):
             st = c.get("status")
             it["state"] = "PASS" if st == "확인" else ("FAIL" if st == "미발견" else None)
             it["note"] = f"법제처 {st}" if st else "조회 안 됨"
+    evs = CLAW.event_dates(job.get("question") or "", int(r5t_conf("law_history").get("event_dates") or 0))
     st_items = [dict(type="조문", row=i, text=it["text"], law=it["law"], art=it["art"], branch=it["branch"],
-                     law_cands=it["law_cands"]) for i, it in enumerate(rows) if it["kind"] == "조문"]
+                     law_cands=it["law_cands"], ver=it.get("ver"), events=evs) for i, it in enumerate(rows) if it["kind"] == "조문"]
     if st_items and oc:
         try:
             check_statutes(st_items, oc, job.setdefault("_drf_cache", {}))
@@ -3622,12 +3842,13 @@ def pre_check(job, texts, oc="", conf=None):
             job["pre_check_err"] = type(e).__name__
     for s in st_items:
         it = rows[s["row"]]
-        it["state"] = "PASS" if s.get("machine") == "PASS" else ("FAIL" if s.get("machine") == "WARN" else None)
+        it["state"] = "OLD" if s.get("old") else "PASS" if s.get("machine") == "PASS" else ("FAIL" if s.get("machine") == "WARN" else None)
         it["note"] = s.get("machine_note") or ("법제처 키 없음 — 조회 안 함" if not oc else "조회 안 됨")
         if s.get("law_long"):
-            it["key"] = s["text"]
+            it["key"] = s["text"] + (f"({CLAW.ver_label(it['ver'])})" if it.get("ver") else "")
         if s.get("art_text"):
             it["art_text"] = s["art_text"]
+    rows += check_law_dates(texts, oc, job.setdefault("_drf_cache", {}))
     doi_items = [dict(type="서지", row=i, doi=it["key"], text=it["key"]) for i, it in enumerate(rows) if it["kind"] == "DOI"]
     if doi_items:
         try:
@@ -3642,7 +3863,11 @@ def pre_check(job, texts, oc="", conf=None):
     if urls and r5e_on(job, "url_check"):
         c = dict(r5e_conf("url_check"))
         try:
-            res = check_urls(urls[:int(c.get("max_urls") or 20)], c, job.setdefault("_url_cache", {}))
+            want = {}
+            for t in texts.values():
+                for u, vs in url_values(t).items():
+                    want.setdefault(u, set()).update(vs)
+            res = _check_urls_want(urls, c, job.setdefault("_url_cache", {}), want)
         except Exception as e:
             res = {}
             job["url_check_err"] = type(e).__name__
@@ -3657,7 +3882,7 @@ def pre_check(job, texts, oc="", conf=None):
     return rows
 
 
-_STATE_KO = {"PASS": "✅ 존재 확인", "FAIL": "❌ 없음", "OPEN": "URL 열림(주장 확인 아님)", "CLOSED": "URL 안 열림", None: "기계 대조 못 함"}
+_STATE_KO = {"PASS": "✅ 존재 확인", "OLD": "🕘 옛 조문(적용 시점 확인)", "FAIL": "❌ 없음", "OPEN": "URL 열림(주장 확인 아님)", "CLOSED": "URL 안 열림", None: "기계 대조 못 함"}
 
 
 def pre_check_md(rows, cap=None, seat_label=None):
@@ -3665,7 +3890,7 @@ def pre_check_md(rows, cap=None, seat_label=None):
     L = ["| 항목 | 종류 | 말한 좌석 | 기계 결과 |", "|---|---|---|---|"]
     for it in rows:
         L.append(f"| {str(it['key']).replace('|', '/')[:160]} | {it['kind']} | {', '.join(lab(s) for s in it['seats'])} | "
-                 f"{_STATE_KO.get(it['state'], '기계 대조 못 함')} — {str(it.get('note', '')).replace('|', '/')[:120]} |")
+                 f"{_STATE_KO.get(it['state'], '기계 대조 못 함')} — {str(it.get('note', '')).replace('|', '/')[:260]} |")
     if not rows:
         L.append("| — | — | — | 대조할 사건번호·조문·DOI·URL 없음 |")
     s = "\n".join(L)
@@ -3740,6 +3965,7 @@ def verify_light_prompt(job, question, texts, pre_rows, case_md, issues_md=""):
             "curl law.go.kr)로 원출처에서 확인하라.\n"
             "- 기계 대조 「✅ 존재 확인」 항목은 존재를 다시 조회하지 마라 — 결론이 그 판례의 판시나 조문 문언에 기대는 경우만 원문을 한 번 열어 대조.\n"
             "- 「❌ 없음」 항목은 오기인지 부존재인지 재검색해 판정.\n"
+            "- 「🕘 옛 조문」·「⚠ 사건 날짜 당시」 항목은 문제 된 행위·처분이 언제인지와 부칙 경과규정을 보고 그 조문을 적용하는 것이 맞는지 판정.\n"
             "- 여러 좌석이 다르게 말한 것 · 한 좌석만 말한 것을 먼저 본다.\n"
             f"- 도구 호출은 모두 합쳐 {tool_cap}회 이내. 서브에이전트(Agent)는 쓰지 마라. 상한 안에 못 본 항목은 등급 「확인불가」 · 사유 「상한」.\n"
             + (BUNDLE_TASK if r5k_on(job, "verify_bundle") else "") + CASE_URL_RULE.get(verify_case_url(job), "") +
@@ -5144,6 +5370,11 @@ def uv_values(s, month_too=False):
     return out
 
 
+def _url_backs(u):
+    """열린 URL 이 값을 받치는가 — 값을 대조했는데 하나도 못 찾았으면 받치지 않는다(회차 5T · 대조하지 못했으면 종전대로 열림만으로)."""
+    return u.get("state") == "열림" and not (u.get("miss") and not u.get("found"))
+
+
 def uv_sources(job, ledger=""):
     """확인되지 않은 값의 원천 → [dict(claim, state, values, src)]:
        ①근거 대조표 행 — 기계 PASS 아님 + 열린 URL 없음(대조 막힘 = robots·403·안 열림 / 기계 확인 안 됨 / 기계 확인 실패)
@@ -5154,11 +5385,11 @@ def uv_sources(job, ledger=""):
         if chk.startswith("기계 PASS"):
             continue
         urls = r.get("urls") or []
-        if any(u.get("state") == "열림" for u in urls):
+        if any(_url_backs(u) for u in urls):
             continue
         bl = sorted({("robots" if "robots" in str(u.get("note") or "") else (re.search(r"\b(40\d|5\d\d)\b", str(u.get("note") or "")) or [None])[0]
                       or "안 열림") for u in urls if u.get("state") == "안 열림" or re.search(r"차단|robots|40\d|5\d\d", str(u.get("note") or ""))})
-        st = (f"대조 막힘({'·'.join(bl)})" if bl else ("기계 확인 실패" if chk.startswith("기계 FAIL") else "기계 확인 안 됨"))
+        st = (f"대조 막힘({'·'.join(bl)})" if bl else "열린 쪽에 그 값 없음" if any(u.get("state") == "열림" for u in urls) else ("기계 확인 실패" if chk.startswith("기계 FAIL") else "기계 확인 안 됨"))
         vals = uv_values(r.get("claim") or "")
         if vals:
             out.append(dict(claim=r.get("claim") or "", state=st, values=vals, src="근거 대조표"))
@@ -5176,7 +5407,7 @@ def uv_sources(job, ledger=""):
     for r in job.get("evidence") or []:
         if str(r.get("check") or "").startswith("기계 PASS"):
             ok |= {v for v in uv_values(r.get("claim") or "") if v.startswith("c:")}
-        if any(u.get("state") == "열림" for u in r.get("urls") or []):      # 같은 값을 열린 URL 행이 받치면 미확인으로 세지 않음(5G 실측 77373 1973. 5. 9.)
+        if any(_url_backs(u) for u in r.get("urls") or []):      # 같은 값을 열린 URL 행이 받치면 미확인으로 세지 않음(5G 실측 77373 1973. 5. 9.)
             ok |= uv_values(r.get("claim") or "")
     for s in out:
         s["values"] = {v for v in s["values"] if v not in ok}
@@ -6675,7 +6906,7 @@ def bundle_md(job, pre_rows):
     if not L:
         return ""
     job["_r5k_bundle"] = dict(n=sum(1 for x in L if not x.startswith("- …")), laws=len({it["key"].split(" 제")[0] for it in have}))
-    return ("[조문 원문 — 앱이 법령마다 한 번에 받아 둔 현행 문언(법제처) · 이 조문들의 내용 대조는 이것으로 하고 다시 열지 마라 · "
+    return ("[조문 원문 — 앱이 법령마다 한 번에 받아 둔 문언(법제처 · 「[… 판]」 표시가 있으면 그때 시행되던 판, 없으면 현행) · 이 조문들의 내용 대조는 이것으로 하고 다시 열지 마라 · "
             "연혁(옛 조문)이 쟁점이면 그때만 원문을 연다]\n" + "\n".join(L) + "\n\n")
 
 

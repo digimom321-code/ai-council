@@ -161,11 +161,12 @@ try:
 except ImportError:
     _same = True
 check("규약 기본값 — M2 rebut_start parallel · report_effort 칸 없음(→ config high) · 근거 문구 둘로·URL 확인 켬 · M2 지시문 끔·M3 켬 · "
-      "차단 목록은 쉼표 글(PyYAML·내장 파서 같은 값)",
+      "차단 목록은 쉼표 글(PyYAML·내장 파서 같은 값) · 5T 부터 목록은 비고 robots 끔(사용자 결정)",
       CM.feature_opt(dict(mode="M2"), "rebut_start") == "parallel" and CM.feature_opt(dict(mode="M2"), "report_effort") == ""
       and CM.r5e_on(dict(mode="M2"), "evidence_split") and CM.r5e_on(dict(mode="M2"), "url_check")
       and not CM.feature_on(dict(mode="M2"), "guide") and CM.feature_on(dict(mode="M3"), "guide")
-      and CM._host_blocked("www.lawprofessors.or.kr", CM.r5e_conf("url_check").get("blocked_hosts")) and _same,
+      and CM._host_blocked("www.b.or.kr", "a.kr, b.or.kr") and not CM.r5e_conf("url_check").get("blocked_hosts")
+      and not CM._truthy(CM.r5e_conf("url_check").get("robots")) and _same,
       (CM.r5e_conf("url_check"), _same))
 
 # ═════════════════════════════════ ① rebut.start 두 판 ═════════════════════════════════════════════
@@ -369,7 +370,7 @@ urls = ["https://a.example.org/ok", "https://a.example.org/ok", "https://b.examp
         "https://www.lawprofessors.or.kr/bbs/board.php?bo_table=papers", "http://localhost:8787/api", "http://192.168.0.5/x",
         "https://intra.example.com/doc", "http://intranet/doc", "https://pub.example.com/private/a", "https://a.example.org/bot",
         "ftp://files.example.org/a"]
-cr = CM.check_urls(urls, dict(budget=30, timeout=3))
+cr = CM.check_urls(urls, dict(budget=30, timeout=3, robots=True, blocked_hosts="lawprofessors.or.kr"))      # 5T — 두 값은 이제 켜야 돈다
 check("check_urls — 열림 · 다른 주소로 열림 · 404 안 열림 · 같은 URL 은 한 번만 연다",
       cr["https://a.example.org/ok"]["state"] == "열림" and cr["https://b.example.org/old/x"]["note"].endswith("다른 주소")
       and cr["https://a.example.org/gone"]["state"] == "안 열림" and OPEN.count("https://a.example.org/ok") == 1, (cr, OPEN))

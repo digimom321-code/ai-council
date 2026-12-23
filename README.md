@@ -57,6 +57,8 @@ Design(디자인 공모) · Legal(모의재판) — 중 하나를 골라 부릅�
 | Engineers 검증 명령 | 검증 명령을 주지 않으면 대상 폴더의 기술 묶음에서 기본 명령을 찾습니다(없으면 검증 SKIP · 반영 안 함) | `features.auto_verify=false` |
 | Design 기계 점검 · 자동 채택 | SVG·HTML 출품을 코드로 점검(viewBox · 가장 작은 글자 · 바깥 자원 · 글자·바탕 명암비 — 같은 곳에 두 색이 함께 적혀 잴 수 있을 때만)해 심사 좌석에 사실로 넘기고, 최우수작을 run 폴더 `work/adopted/` 에 둡니다. `design_out` 을 주면 그 폴더에도 사본(있는 파일은 덮지 않음) | `features.design_lint=false` · `features.adopt=false` |
 | Legal 가명화 | 기본 끔. 켜면(`legal.pseudo=true` 또는 `r5s.legal.pseudo_default: true`) 좌석에는 가명본만 가고 복원표는 이 기기에 남습니다 | `r5s.legal.pseudo_default` |
+| 조문 대조(법제처 연혁) | 시행 중인 판의 문언으로 대조합니다. 「구 상법(2007. 8. 3. 법률 제8581호로 개정되기 전의 것) 제811조」처럼 판을 적은 인용은 그 당시 판에서 찾고, 표시 없이 현행에 없는 조문은 연혁에서 찾아 「옛 조문(적용 시점 확인)」으로 남깁니다. 질문에 사고·처분·계약 날짜가 있으면 그때 문언이 현행과 다른지 알리고, 답에 적힌 공포일·공포번호·시행일도 연혁과 견줍니다. 경과규정 판단은 하지 않습니다 | `r5t.law_history.enabled` · `r5t.law_dates.enabled` |
+| 인용 주소 대조 | 주소 60개까지 열어 보고, 같은 문장이 적은 날짜·수치·권호가 그 쪽에 있는지 견줍니다(있어도 주장이 맞다는 뜻은 아님). robots.txt 는 기본으로 따르지 않습니다 — 따르려면 `robots: true` | `features.url_check=false` · `r5e.url_check` |
 | 종합 엔진 | 종합·검증대장·사회자를 맡을 엔진을 `synth_engine`(claude · codex · gemini)으로 고릅니다. Claude 가 한도에 걸리면 등록된 다음 계정 → 다른 엔진 차례로 넘어가고, 종합이 실패하면 결과 머리에 「종합 실패 — 사유」 | `r5s.synth` |
 | 첨부 | 그림(png·jpg·webp …)은 그림을 볼 수 있는 좌석에 파일째 넘기고, 못 받은 좌석은 결과 머리에 적습니다. 글 첨부는 코드 · csv · svg · json · yaml · hwpx 등으로 넓혔습니다 | `r5s.attach` |
 

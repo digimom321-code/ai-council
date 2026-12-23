@@ -966,11 +966,12 @@ def cite_items(text):
     for m, law, cands in cm.statute_hits(text or ""):
         if not law or law in ("같은 법", "동법", "이 법", "법") or (law in ("법률", "령", "규칙") and len(cands) < 2):
             continue
-        k = ("조문", cm._norm_law(law), int(m.group(4)), int(m.group(5)) if m.group(5) else None)
+        ver = cm.CLAW.marker(text or "", m.start(), m.end(), law)
+        k = ("조문", cm._norm_law(law), int(m.group(4)), int(m.group(5)) if m.group(5) else None) + ((cm.CLAW.ver_label(ver),) if ver else ())
         if k not in seen:
             seen.add(k)
             out.append(dict(type="조문", text=m.group(0).strip(), law=law, art=int(m.group(4)),
-                            branch=int(m.group(5)) if m.group(5) else None, law_cands=cands, key=k))
+                            branch=int(m.group(5)) if m.group(5) else None, law_cands=cands, key=k, ver=ver))
     return out
 
 
@@ -986,7 +987,8 @@ def verify_items(job, items, cache):
         oc = ""
     mcpdir = ((job.get("cfg") or {}).get("claude") or {}).get("mcpdir", "")
     cases = [it for it in todo if it["type"] == "사건번호"]
-    sts = [dict(it) for it in todo if it["type"] == "조문"]
+    evs = cm.CLAW.event_dates(job.get("question") or "", int(cm.r5t_conf("law_history").get("event_dates") or 0))
+    sts = [dict(it, events=evs) for it in todo if it["type"] == "조문"]        # 회차 5T — 사건 날짜 당시 판과도 대조
     if cases:
         try:
             cm.check_cases(cases, oc, mcpdir)
@@ -1001,9 +1003,9 @@ def verify_items(job, items, cache):
                 it.update(machine=None, machine_note=f"조회 예외 {type(e).__name__}")
     for it in cases + sts:
         m = it.get("machine")
-        st = "PASS" if m == "PASS" else ("FAIL" if m in ("FAIL", "WARN") else "미검증")
+        st = "옛 조문" if it.get("old") else "PASS" if m == "PASS" else ("FAIL" if m in ("FAIL", "WARN") else "미검증")
         note = it.get("machine_note") or ("법제처 키 없음 — 조문 검증 불가" if it["type"] == "조문" and not oc else "")
-        cache[str(it["key"])] = dict(status=st, type=it["type"], text=it["text"], note=str(note)[:160])
+        cache[str(it["key"])] = dict(status=st, type=it["type"], text=it["text"], note=str(note)[:300])
 
 
 def scrub(text, cache):
@@ -1012,9 +1014,12 @@ def scrub(text, cache):
     n = 0
     for it in cite_items(t):
         c = cache.get(str(it["key"]))
-        if c and c["status"] == "PASS":
+        if c and c["status"] in ("PASS", "옛 조문"):       # 옛 조문 = 연혁에서 실재 확인(어느 때 법인지는 대장 메모)
             continue
         pat = re.escape(it["text"])
+        if it["type"] == "조문":                               # 「상법 제811조」 와 「구 상법 제811조」 는 판정이 따로다 — 서로의 글자를 지우지 않는다
+            v = it.get("ver")
+            pat = (r"(?<!구)(?<!구 )" if not v else r"(?:(?<=구)|(?<=구 ))" if v["kind"] == "old" else "") + pat
         t, k = re.subn(pat, "〔검증 못 한 근거 — 판결 이유에서 뺌〕", t)
         n += k
     return t, n
@@ -1034,7 +1039,7 @@ def ledger_md(cache, by_side=None):
     L = ["| 근거 | 종류 | 낸 쪽 | 판정 | 메모 |", "|---|---|---|---|---|"]
     for k, v in rows:
         L.append(f"| {v['text']} | {'판례' if v['type'] == '사건번호' else '조문'} | {by_side.get(k, '')} | "
-                 f"{'통과' if v['status'] == 'PASS' else '없음(틀림)' if v['status'] == 'FAIL' else '미검증'} | {v.get('note', '')} |")
+                 f"{'통과' if v['status'] == 'PASS' else '통과 — 옛 조문(적용 시점 확인)' if v['status'] == '옛 조문' else '없음(틀림)' if v['status'] == 'FAIL' else '미검증'} | {v.get('note', '')} |")
     return "\n".join(L) if len(L) > 2 else "(근거 꼬리표 없음)"
 
 
@@ -1374,7 +1379,8 @@ def final_md(job, issues, recs, cache, syn):
                     minority.append(f"- 반복 {rec['r']} {inst} — {lab(j['seat'])}({j['temper']}) 결론 {j['concl']}: {_reason(j['text'])[:700]}")
     passed = sum(1 for v in cache.values() if v["status"] == "PASS")
     failed = sum(1 for v in cache.values() if v["status"] == "FAIL")
-    unv = len(cache) - passed - failed
+    olds = sum(1 for v in cache.values() if v["status"] == "옛 조문")
+    unv = len(cache) - passed - failed - olds
     scr = sum(j.get("scrubbed", 0) for rec in recs for j in (rec.get("judgments") or []) + (((rec.get("app") or {}).get("judgments")) or []))
     roles = ["| 반복 | " + _side_ko(form, "P") + " 대리 | " + _side_ko(form, "D") + " 대리 | 1심 재판부(재판장*) | 회사 겹침 | 항소심 재판부 |",
              "|---|---|---|---|---|---|"]
@@ -1410,7 +1416,7 @@ def final_md(job, issues, recs, cache, syn):
         "## 3. 쟁점별 표", "", table or "(표 없음)", "",
         "## 4. 보강할 증거", "", evid, "",
         "## 5. 소수 의견", "", "\n".join(minority) or "없음(갈린 재판부 없음)", "",
-        "## 6. 검증대장 요지", "", f"- 근거 {len(cache)}건 — 통과 {passed} · 없음(틀림) {failed} · 미검증 {unv} · 판결 이유에서 지운 근거 {scr}회", "",
+        "## 6. 검증대장 요지", "", f"- 근거 {len(cache)}건 — 통과 {passed} · 없음(틀림) {failed} · 옛 조문 {olds} · 미검증 {unv} · 판결 이유에서 지운 근거 {scr}회", "",
         ledger_md(cache), "",
         "## 부록 A. 역할 배정표", "", "\n".join(roles), "",
         f"- 편성 = {'회전(겹친 재판관을 양쪽에 번갈아 · 재판장 안 함)' if lg.get('panel') == 'rotate' else '고정(같은 회사 재판관 허용)'} · 좌석 4개·자리 5개라 회사 겹침 1자리는 피할 수 없다", "",
@@ -1612,7 +1618,7 @@ def fetch_text(url, timeout=20, cap=2_000_000):
     """출처 열기(읽기만) — 본문 글(태그 뺌). 실패 = (None, 사유)."""
     import urllib.request
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; council-relay-check)"})
+        req = urllib.request.Request(_cm().CU.to_uri(url), headers={"User-Agent": "Mozilla/5.0 (compatible; council-relay-check)"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             raw = r.read(cap)
             ct = r.headers.get("Content-Type") or ""
@@ -1637,7 +1643,7 @@ def value_in_source(row, fetch=None, case_text=None):
     if not toks:
         return None, "값에 대조할 표지 없음"
     src = str(row.get("source") or "")
-    urls = re.findall(r"https?://[^\s)\]>'\"]+", src)
+    urls = _cm().row_urls(src)
     texts = []
     for u in urls[:3]:
         t, why = (fetch or fetch_text)(u)

@@ -67,15 +67,18 @@ r5e:                      # 회차 5E(2026-11-19 판정 — 보고 _state/ROUND5
   evidence_split:         # 결론 머리 「⚠ 기계 확인 실패 m」(먼저)·「ⓘ 기계 확인 안 됨 n」 · 전부 대조 경로 없음이면 대조표 1줄
     enabled:
       default: true
-  url_check:              # 근거 칸 URL — HEAD 1회(405·501 이면 GET) 열리는지만 · 본문 판단 0 · 「열림」≠ 주장 확인
+  url_check:              # 근거 칸 URL — 열리는지 + 같은 행 주장의 날짜·수치·권호가 그 쪽에 있는지(회차 5T) · 「열림」·「값 있음」≠ 주장 확인
     enabled:
       default: true
-    timeout: 8            # 요청 1회(초)
-    budget: 60            # 질의 1건 전체(초)
-    max_urls: 20
-    workers: 4
-    robots: true          # robots.txt Disallow 면 열지 않음(못 읽으면 허용 — 표준 관행)
-    blocked_hosts: lawprofessors.or.kr    # 봇 확인·robots 차단 사이트(쉼표로 여럿) — 열지 않고 「확인 안 함 — 차단」
+    timeout: 20           # 요청 1회(초) — KCI 첫 화면이 14.9초 걸린 실측(12-24)
+    budget: 120           # 질의 1건 전체(초)
+    max_urls: 60
+    workers: 8
+    per_host: 2           # 한 사이트에 동시에 보내는 요청 수
+    values: true          # 쪽 글을 받아 값까지 대조 — false 면 열리는지만
+    body_mb: 8            # 쪽 하나에서 읽는 상한(MB)
+    robots: false         # robots.txt 를 따르지 않음 — 사용자 결정(2026-11-25 · 12-24) · true 면 Disallow 인 주소를 열지 않음
+    blocked_hosts: ""     # 열지 않을 사이트(쉼표로 여럿) · 봇 확인으로 막히면 「확인 안 함 — 차단」 으로 적는다
 r5f:                      # 회차 5F(2026-11-22 — 보고 _state/ROUND5F_20261122.md) · 호출자는 features {early_start, verify_light, attach_check: 참/거짓} 로 이번 질의만 덮는다
   level:                  # 검토 3단계 — review(검토) · deep(심화 검토) · intensive(심층 검토) · ★수준을 주지 않으면 이 값(지금 동작 = deep · D-L1 사용자 결정 전)
     default: deep
@@ -436,6 +439,14 @@ r5s:                      # 회차 5S(2026-12-23) · 기능별 전문성 — 전
     more_text: true       # 글 첨부 확장자 넓힘(코드·svg·csv·json·yaml·html …) + .hwpx 본문 추출
     image_seats: [claude, codex, gemini]
     image_max_mb: 20
+r5t:                      # 회차 5T(2026-12-24) · 법령 인용을 법제처 연혁으로 — council_law.py · 인용 주소는 r5e.url_check
+  law_history:            # 옛 조문을 그 당시 시행 판으로 대조(「구 상법(… 개정되기 전의 것)」 · 질문의 사건 날짜 · 표시 없는 옛 조문) — 끄면 현행만
+    enabled: true
+    max_calls: 120        # 질의 1건의 연혁 조회 상한(조문 하나 약 0.3초) — 넘으면 「조회 실패(Limit)」 로 남긴다
+    event_dates: 2        # 질문에서 뽑는 사건 날짜 수(이른 것 · 늦은 것) — 0 이면 사건 날짜 당시 문언을 견주지 않음
+  law_dates:              # 답에 적힌 공포일·공포번호·시행일을 법제처 연혁과 대조
+    enabled: true
+    max_items: 30
 modes:
   M1:
     name: 빠른 질의

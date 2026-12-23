@@ -16,6 +16,8 @@ import re
 import shutil
 import sys
 
+import council_url
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXPERTS_PATH = os.path.join(HERE, "experts.yaml")
 _X = {"mtime": None, "data": None}
@@ -648,7 +650,6 @@ def design_lint(form, code):
 
 
 # ================================================================== Research — 출처 등급(언어모델 0)
-_URL = re.compile(r"https?://[^\s<>\")\]】」』|]+", re.I)
 _T_OFFICIAL = re.compile(r"(?:^|\.)(?:law\.go\.kr|scourt\.go\.kr|ccourt\.go\.kr|moleg\.go\.kr|assembly\.go\.kr|kosis\.kr|index\.go\.kr|"
                          r"un\.org|imo\.org|icao\.int|itlos\.org|icj-cij\.org|wto\.org|oecd\.org|europa\.eu|hcch\.net|uncitral\.org|unidroit\.org|"
                          r"w3\.org|ietf\.org|rfc-editor\.org|iso\.org|iec\.ch|unicode\.org|ecma-international\.org|"
@@ -686,8 +687,7 @@ def tier_of(url):
 def source_tiers(text):
     """글 안 URL 의 등급별 수(같은 URL 은 한 번) → dict(total, by, line). URL 이 없으면 total 0 · line ''."""
     seen, by = set(), {t: 0 for t in TIERS}
-    for u in _URL.findall(str(text or "")):
-        u = u.rstrip(".,;:·)")
+    for u in council_url.extract(text):
         if u in seen:
             continue
         seen.add(u)
