@@ -13,6 +13,7 @@
 import importlib.util
 import json
 import os
+os.environ["MULTIAI_R5S"] = "off"           # 회차 5S — 이 회귀는 5S 이전 동작을 잰다(5S 켠 동작 = tests/test_r5s.py)
 import re
 import shutil
 import subprocess

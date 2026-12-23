@@ -48,6 +48,7 @@ DEFAULT_KINDS = {
                          role="", frame="", fallback=""),
         "engineers": dict(name="합의부 Engineers", status="ready", mode="M2", depth_default="deep",            # 회차 5M
                           desc="고치기·짓기 — 격리 사본에서 구현 · 기계 검증 · 익명 코드 리뷰 → 최적안 패치(원 저장소 쓰기 0)",
+                          desc_r5s="고치기·짓기 — 격리 사본에서 구현 · 기계 검증 · 익명 코드 리뷰(소스 전부) → 검증 통과 최적안을 원 대상에 반영(되돌리기)",
                           use_when="코드 고치기·짓기·테스트 통과 · 수치 계산(기대값) — 검증 명령으로 잴 수 있을 때",
                           not_when="설계 방향 고르기(→ decision) · 사실 찾기(→ research)", seats=["claude", "codex", "gemini", "pplx"],
                           cost="심화 약 8~20분 · 좌석 호출 4 + 리뷰 2", role="", frame="", fallback=""),
@@ -57,6 +58,7 @@ DEFAULT_KINDS = {
                        seats=["claude", "codex", "gemini", "pplx"], cost="심화 약 8~15분 · 좌석 호출 약 12", role="", frame="", fallback=""),
         "legal": dict(name="합의부 Legal", status="ready", mode="M2", depth_default="deep",
                       desc="모의재판 — 양쪽 대리인 + 재판부 3인(서로 다른 회사) · 서면 공방 · 검증대장 · 판결(다수결 아님) · 항소심 · 반복 분포 · 가명화(기본 켬)",
+                      desc_r5s="모의재판 — 양쪽 대리인 + 재판부 3인(서로 다른 회사) · 서면 공방 · 검증대장 · 판결(다수결 아님) · 항소심 · 반복 분포 · 가명화는 기본 끔",
                       use_when="소송·분쟁 사안의 약점·상대의 가장 센 공격·대응전략 · 서면 검토(legal_mode=review)",
                       not_when="판례·조문 찾기만(→ research) · 승소 가능성 수치(모의재판 분포는 실제 승소 가능성 아님)",
                       seats=["claude", "codex", "gemini", "pplx"], cost="반복 3·항소심 약 40~80분 · 좌석 호출 38", role="", frame="", fallback=""),
@@ -114,10 +116,24 @@ def is_ready(k, kinds=None):
     return str(kind_def(k, kinds).get("status") or "") == "ready"
 
 
+def _r5s_on():
+    """회차 5S 큰 스위치(규약 r5s.enabled · 환경 변수 MULTIAI_R5S) — 모듈이 없거나 깨지면 끔."""
+    try:
+        import council_expert as _cx
+        return bool(_cx.master())
+    except Exception:
+        return False
+
+
 def kind_list(kinds=None):
     kinds = kinds or load_kinds()
     order = [k for k in (kinds.get("order") or KIND_ORDER) if k in (kinds.get("kinds") or {})]
-    return [dict(kind=k, **{f: kind_def(k, kinds).get(f) for f in
+    on = _r5s_on()                                  # 회차 5S — 켜져 있으면 <칸>_r5s 줄이 그 칸 대신 보인다(끄면 원래 줄 그대로)
+
+    def _f(k, f):
+        d = kind_def(k, kinds)
+        return (d.get(f + "_r5s") or d.get(f)) if on else d.get(f)
+    return [dict(kind=k, **{f: _f(k, f) for f in
                             ("name", "status", "desc", "use_when", "not_when", "mode", "depth_default", "cost", "fallback",
                              "procedure", "verifiers", "screen")}) for k in order]
 
@@ -214,6 +230,19 @@ KIND_TABLE_PLAIN = ("종류 고르기(질의마다 kind 를 스스로 골라 적
                     "legal = 모의재판(양쪽 대리인·재판부 3인·서면 공방·검증대장·판결·항소심 · 반복 분포 · 실제 승소 가능성 아님) — form(civil|criminal|admin)·side·repeats·instance · "
                     "실제 사건은 가명화 켬 그대로(기본) · legal_mode=review 면 서면 검토(M3·M7·M9 그대로) / "
                     "kind 없이 mode 만 = 직접 설정(지금 동작 그대로). council_kinds 로 지금 쓸 수 있는지·최근 소요를 본다.")
+_PLAIN_R5S = (("결과는 패치(원 저장소 쓰기 0)", "검증을 통과한 최적안은 원 대상에 반영(반영 전 원본 보관 · 되돌리기 rollback · 첨부 묶음은 패치만) · 리뷰에는 소스 전부"),
+              ("실제 사건은 가명화 켬 그대로(기본)", "가명화는 기본 끔(켜려면 legal.pseudo=true)"),
+              ("출품·익명 심사·결선 · 갤러리", "출품·익명 심사(코드 기계 점검)·결선 · 최우수 자동 채택 · 갤러리"),
+              ("kind 없이 mode 만 = 직접 설정", "종류마다 질문 분야에 맞는 전문가 팩이 좌석 지시문에 붙는다(직접 고르기 expert · 종합 엔진 synth_engine) / kind 없이 mode 만 = 직접 설정"))
+
+
+def kind_table_plain():
+    """종류 고르기 글 — 회차 5S 가 켜져 있으면 바뀐 동작(원 대상 반영 · 가명화 기본 끔 · 자동 채택 · 전문가 팩)으로 고쳐 준다. 끄면 KIND_TABLE_PLAIN 그대로."""
+    t = KIND_TABLE_PLAIN
+    if _r5s_on():
+        for a, b in _PLAIN_R5S:
+            t = t.replace(a, b)
+    return t
 
 
 # ================================================================== 1-4 ⓔ 규칙 길잡이(kinds --suggest — 언어모델 0 · 참고용)

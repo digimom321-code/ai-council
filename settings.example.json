@@ -34,6 +34,9 @@
   "_draft_dir": "(선택) Design 영상 최우수작을 사본으로 둘 초안 폴더 — 빈 값 = run 폴더에만",
   "draft_dir": "",
 
+  "_unreachable_note": "(선택 · 원격 모드) 서버에 닿지 않을 때 MCP 실패 글 끝에 붙일 이 기기의 대체 길 1줄 — 빈 값 = 기본 안내(다시 부르기 · 이 기기에 앱을 따로 띄우지 않기)",
+  "unreachable_note": "",
+
   "_docs_mirror": "(선택) sync_docs.py 가 문서를 읽기용으로 복사할 폴더(예: 클라우드 드라이브) — 빈 값 = 복사 안 함",
   "docs_mirror": "",
 

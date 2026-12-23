@@ -21,11 +21,47 @@ Design(디자인 공모) · Legal(모의재판) — 중 하나를 골라 부릅�
 |---|---|---|---|---|---|
 | 1 | **합의부 Research** | `research` | 환각 없이 찾기 — 좌석마다 출처를 달고, 막힌 항목은 다른 좌석이 다른 길로 찾아 준다 · 깊이 3단 | `council_modes.py` · `council_kinds.py` | 없음 |
 | 2 | **합의부 Decision** | `decision` | 결정 돕기 — 선택지별 장단·되돌림 비용·권고 → 검증 → 반박 → 결정문(사람 결정 필요 여부) · 다수결 금지 | `council_kinds.py` · `council_modes.py` | 없음 |
-| 3 | **합의부 Engineers** | `engineers` | 고치기·짓기 — 좌석마다 격리 사본에서 실제로 고치고, 기계가 검증 명령을 돌리고, 다른 회사 좌석이 이름 가린 패치를 리뷰 → 최적안 패치 · 영상·3D·시뮬도 | `council_eng.py` · (영상·3D·시뮬) `council_media.py` · `tools/` | (영상·3D·시뮬만) `requirements-media.txt` · ffmpeg · Blender |
-| 4 | **합의부 Design** | `design` | 디자인 공모 — 좌석마다 출품(SVG·HTML·영상·PPT) → 익명 전시 → 심사 → 결선 → 최우수작 | `council_eng.py` · (영상·PPT) `council_media.py` | (영상·PPT만) `requirements-media.txt` · ffmpeg · LibreOffice |
-| 5 | **합의부 Legal** | `legal` | 모의재판 — 좌석들이 양쪽 대리인과 재판부를 나눠 맡아 쟁점 정리 → 서면 공방 → 증명책임 → 판결(다수결 아님) → 항소심, 반복해 최선의 대응전략 · 서면 검토 · 가명화 | `council_legal.py` | 없음 |
+| 3 | **합의부 Engineers** | `engineers` | 고치기·짓기 — 좌석마다 격리 사본에서 실제로 고치고, 기계가 검증 명령을 돌리고, 다른 회사 좌석이 이름 가린 패치(소스 전부)를 리뷰 → 검증을 통과한 최적안을 원 대상에 반영(반영 전 원본 보관 · 되돌리기) · 영상·3D·시뮬도 | `council_eng.py` · `council_apply.py` · (영상·3D·시뮬) `council_media.py` · `tools/` | (영상·3D·시뮬만) `requirements-media.txt` · ffmpeg · Blender |
+| 4 | **합의부 Design** | `design` | 디자인 공모 — 좌석마다 출품(SVG·HTML·영상·PPT) → 코드 기계 점검 → 익명 전시 → 꼴별 채점 기준으로 심사 → 결선 → 최우수작 자동 채택 | `council_eng.py` · (영상·PPT) `council_media.py` | (영상·PPT만) `requirements-media.txt` · ffmpeg · LibreOffice |
+| 5 | **합의부 Legal** | `legal` | 모의재판 — 좌석들이 양쪽 대리인과 재판부를 나눠 맡아 쟁점 정리 → 서면 공방 → 증명책임 → 판결(다수결 아님) → 항소심, 반복해 최선의 대응전략 · 서면 검토 · 가명화(기본 끔 — 켜서 씀) | `council_legal.py` | 없음 |
 
-종류별 역할 지시문·좌석 편성·절차·결과 틀은 [`kinds.yaml`](kinds.yaml), 단계 켬/끔 같은 값은 [`protocol.yaml`](protocol.yaml) 에 있습니다.
+종류별 역할 지시문·좌석 편성·절차·결과 틀은 [`kinds.yaml`](kinds.yaml), 단계 켬/끔 같은 값은 [`protocol.yaml`](protocol.yaml),
+분야별 전문 기준은 [`experts.yaml`](experts.yaml) 에 있습니다.
+
+## 전문가 팩 — 기능별 전문 기준
+
+같은 `kind` 라도 질문 분야에 따라 좌석이 지켜야 할 기준이 다릅니다. 합의부는 질문 낱말과 종류 칸(분야 팩 · 산출 꼴 · 사건 꼴)을 보고
+**전문가 팩**을 골라 좌석·리뷰·심사·종합 지시문에 붙입니다(언어모델을 쓰지 않는 낱말 규칙). 붙은 팩은 결과 머리 판정 줄의 「(팩 …)」과 `meta.json` 의 `r5s.expert` 에 남습니다.
+
+| `kind` | 팩 (`expert` 값) | 붙는 자리 |
+|---|---|---|
+| `research` | 국내 법령·판례 `law_kr` · 조약·국제기구 문서·외국법 `law_intl` · 학술 문헌·서지 `scholarly` · 통계·수치 `stats` · 기술 문서·사양 `tech` · 시사·현황 `news` | 좌석 · 종합 |
+| `decision` | 법률·소송 전략 `legal` · 집필·편집·투고 `writing` · 기술·설계 `tech` · 구매·비용 `buy` · 운영·일정 `ops` | 좌석 · 종합(되돌리는 법 포함) |
+| `engineers` | 분야 팩 `coding`·`analysis`·`sim`·`media`·`3d` + 대상 폴더에서 읽은 기술 묶음(Python · Node · Flutter · Android · Swift · .NET · Java · Rust · Go · Shell) | 구현 · 리뷰(결함 등급 기준) |
+| `design` | 산출 꼴 `svg`·`html`·`video`·`pptx` + 세부(로고 · 아이콘 · 카드뉴스 · 포스터 · 썸네일 · 화면) | 출품 · 심사(채점 기준) · 결선 |
+| `legal` | 사건 꼴 `civil`·`criminal`·`admin` × 단계(쟁점 정리 · 서면 · 판결 · 항소이유 · 대응전략) | 단계마다 |
+
+- 법률 질문에는 분야 점검이 더 얹힙니다 — 해상 `maritime` · 항공 `aviation` · 국제사법·국제거래 `pil` · 국제법·조약·국제기구 `intl` · 스포츠 분쟁 `sports` (예: `expert: "law_kr+maritime"`).
+- 법률 팩에는 조문 번호·기간·금액을 적지 않고 **확인할 항목**만 적습니다. 값은 좌석이 현행 원문에서 확인해 답에 적습니다.
+- 직접 고르려면 `expert` 칸(화면 API · 명령줄 `--expert` · MCP `expert`), 이번 질의만 끄려면 `features.expert=false` 를 줍니다.
+- `research` 결과 머리에는 종합 글이 댄 출처의 등급(공식·1차 / 학술 / 위키·블로그 …)이 1줄로 붙습니다.
+- 팩 글을 고치거나 더하려면 `experts.yaml` 을 고칩니다 — 다음 질의부터 쓰입니다.
+
+### 함께 들어온 것
+
+| 무엇 | 동작 | 끄는 값 |
+|---|---|---|
+| Engineers 원 대상 반영 | 검증을 **통과한** 최적안만 원 대상(`target`)에 반영 — 반영 전 원본을 보관하고, 반영 뒤 원 대상에서 검증을 한 번 더 돌려 실패하면 스스로 되돌립니다. 첨부 묶음(`bundle`)으로 받은 대상 · 검증 명령이 없는 질의 · 질의 중에 원 대상이 바뀐 경우 · 바이너리는 반영하지 않고 패치(`work/adopted.diff`)만 돌려줍니다 | `features.apply=false` · `r5s.eng.apply.enabled` |
+| 되돌리기 | `python council.py applied` 로 반영 기록을 보고 `python council.py rollback <run>` 으로 되돌립니다(MCP `council_rollback`). 지우지 않고 보관 자리로 옮기며, 반영 뒤 사람이 다시 고친 파일은 `--force` 없이는 건드리지 않습니다 | — |
+| Engineers 리뷰 | 리뷰 좌석에 소스 패치 전부를 줍니다(바이너리는 이름만). 규칙이 고른 안과 리뷰 좌석이 지명한 안이 다르면 결과 머리에 「채택 갈림」 | `features.review_full=false` |
+| Engineers 검증 명령 | 검증 명령을 주지 않으면 대상 폴더의 기술 묶음에서 기본 명령을 찾습니다(없으면 검증 SKIP · 반영 안 함) | `features.auto_verify=false` |
+| Design 기계 점검 · 자동 채택 | SVG·HTML 출품을 코드로 점검(viewBox · 가장 작은 글자 · 바깥 자원 · 글자·바탕 명암비 — 같은 곳에 두 색이 함께 적혀 잴 수 있을 때만)해 심사 좌석에 사실로 넘기고, 최우수작을 run 폴더 `work/adopted/` 에 둡니다. `design_out` 을 주면 그 폴더에도 사본(있는 파일은 덮지 않음) | `features.design_lint=false` · `features.adopt=false` |
+| Legal 가명화 | 기본 끔. 켜면(`legal.pseudo=true` 또는 `r5s.legal.pseudo_default: true`) 좌석에는 가명본만 가고 복원표는 이 기기에 남습니다 | `r5s.legal.pseudo_default` |
+| 종합 엔진 | 종합·검증대장·사회자를 맡을 엔진을 `synth_engine`(claude · codex · gemini)으로 고릅니다. Claude 가 한도에 걸리면 등록된 다음 계정 → 다른 엔진 차례로 넘어가고, 종합이 실패하면 결과 머리에 「종합 실패 — 사유」 | `r5s.synth` |
+| 첨부 | 그림(png·jpg·webp …)은 그림을 볼 수 있는 좌석에 파일째 넘기고, 못 받은 좌석은 결과 머리에 적습니다. 글 첨부는 코드 · csv · svg · json · yaml · hwpx 등으로 넓혔습니다 | `r5s.attach` |
+
+이 묶음 전체는 `protocol.yaml` 의 `r5s.enabled: false` 또는 환경 변수 `MULTIAI_R5S=off` 로 한 번에 끕니다. 끄면 그 전 판과 같은 지시문으로 돕니다.
+종류를 주지 않은 질의(직접 설정)에는 전문가 팩이 붙지 않습니다.
 
 ## 저장소 구성
 
@@ -35,7 +71,7 @@ Design(디자인 공모) · Legal(모의재판) — 중 하나를 골라 부릅�
 | 묶음 | 파일 |
 |---|---|
 | 공통 바탕(core) | `multi_ai_app.py`(앱·화면) · `council_modes.py`(규약 M1~M9 · 검증대장 · 종합) · `council_kinds.py`(종류 틀) · `council_models.py` · `council_scores.py` · `council_dates.py` · `council_iso.py` · `multiai_settings.py` · `protocol.yaml` · `kinds.yaml` · `seats.yaml` · `static/` |
-| 기능별 | Engineers·Design `council_eng.py` · Legal `council_legal.py` · 영상·PPT·3D 도구 `council_media.py`·`tools/` |
+| 기능별 | Engineers·Design `council_eng.py` · Legal `council_legal.py` · 영상·PPT·3D 도구 `council_media.py`·`tools/` · 전문가 팩 `council_expert.py`·`experts.yaml` · 원 대상 반영·되돌리기 `council_apply.py` |
 | 부르는 길 | 화면(브라우저) · 명령줄 `council.py` · MCP `mcp/council_mcp.py` — 아래 「MCP」 절 |
 
 새 기능도 같은 꼴(`council_<이름>.py` + `kinds.yaml` 한 칸 + `protocol.yaml` 값 칸)로 붙입니다.
@@ -72,6 +108,10 @@ python multi_ai_app.py           # 또는 MultiAI.bat 더블클릭(Windows) → 
 python council.py ask --mode M1 -q "민법 제750조의 요건은?" --wait
 python council.py status <id>
 python council.py result <id>
+python council.py ask --kind research -q "…" --expert law_kr+maritime --wait          # 전문가 팩 직접 고르기
+python council.py ask --kind engineers --target <폴더> --verify-cmd "python -m pytest -q" -q "…" --wait
+python council.py applied                 # Engineers 가 원 대상에 반영한 기록
+python council.py rollback <id>           # 그 반영을 되돌림
 ```
 
 ## 원격 모드 — 다른 기기의 합의부를 부르기
@@ -113,8 +153,10 @@ MCP 는 기능이 아니라 **부르는 길**입니다. 작업 중인 에이전�
 claude mcp add --scope user council -- python -X utf8 <저장소>/mcp/council_mcp.py
 ```
 
-도구: `council_ask`(보내고 곧바로 run_id) · `council_status` · `council_result` · `council_resolve`(채택·기각 기록) · `council_resynth`(종합 다시) · `council_kinds`(종류 고르기 표).
+도구: `council_ask`(보내고 곧바로 run_id) · `council_status` · `council_result` · `council_resolve`(채택·기각 기록) · `council_resynth`(종합 다시) · `council_kinds`(종류 고르기 표) · `council_rollback`(Engineers 반영 되돌리기 · 반영 기록).
 원격 모드 기기는 `-e MULTIAI_BASE=<서버 주소>` 를 더하거나 `settings.json` 에 `mode: remote` 를 둡니다.
+원격 모드에서 서버에 닿지 않으면 도구 실패 글 끝에 「서버 안 닿음 — 대체 길」 1줄(다시 부르기 · 이 기기에 앱을 따로 띄우지 않기 · 합의부 없이 판단했으면 그렇게 적기)이 붙습니다.
+그 줄은 `settings.json` 의 `unreachable_note` 로 기기마다 바꿔 적을 수 있습니다.
 
 ## 모드 (protocol.yaml)
 
@@ -123,14 +165,17 @@ M1 빠른 질의 · M2 종합 보고 · M3 교차 검수 · M4 근거 사냥 · 
 ## 시험
 
 ```powershell
-python -X utf8 -B tests/test_r5q.py      # 격리 스위치 켬 · 가짜 좌석 · 실제 엔진 호출 0 (R5Q_QUICK=1 이면 앞 회차 사슬 생략)
+python -X utf8 -B tests/test_r5s.py      # 격리 스위치 켬 · 가짜 좌석 · 실제 엔진 호출 0 (R5S_QUICK=1 이면 앞 회차 사슬 생략)
+python -X utf8 -B tests/test_r5q.py      # 그 앞 회차까지(전문가 팩 묶음을 끈 동작)
 ```
 
 ## 보안·개인정보
 
 - `.env` · `settings.json` · `config.json` · `answers/` · `_state/` 는 `.gitignore` 로 막혀 있습니다. 키 값은 엔진 하위 프로세스에만 넘기고 화면·API 응답·기록에 싣지 않습니다.
-- MCP 가 파일을 묶어 보낼 때 `.env`·`*.key`·`*secret*` 같은 이름은 뺍니다.
-- 질의에 넣은 글과 파일은 각 엔진 회사로 전송됩니다. 민감한 사건 자료는 Legal 의 가명화(pseudo)를 켜거나 가명 사본을 쓰십시오.
+- MCP 가 파일을 묶어 보낼 때 `.env`·`*.key`·`*secret*` 같은 이름은 뺍니다. Engineers 격리 사본에도 그런 이름의 파일은 넣지 않습니다.
+- Engineers 는 검증을 통과한 최적안을 원 대상에 **씁니다**. 반영 전 원본은 작업 사본 자리(`_applied/<run>/before/`)에 남고 `council.py rollback` 으로 되돌립니다. 쓰지 않게 하려면 `features.apply=false`.
+- Engineers 격리 사본에서는 좌석 CLI 가 명령(빌드·시험 등)을 실행합니다. 사본 폴더 안에서 돌리도록 지시하지만 운영체제 수준의 격리(샌드박스)는 아닙니다 — 믿을 수 없는 저장소를 대상으로 주지 마십시오.
+- 질의에 넣은 글과 파일은 각 엔진 회사로 전송됩니다. Legal 의 가명화는 **기본 끔**입니다 — 민감한 사건 자료는 가명화(`legal.pseudo=true`)를 켜거나 가명 사본을 쓰십시오.
 
 ## 라이선스
 

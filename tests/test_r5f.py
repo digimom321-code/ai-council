@@ -14,6 +14,7 @@ import importlib.util
 import io
 import json
 import os
+os.environ["MULTIAI_R5S"] = "off"           # 회차 5S — 이 회귀는 5S 이전 동작을 잰다(5S 켠 동작 = tests/test_r5s.py)
 import re
 import shutil
 import subprocess
@@ -347,8 +348,11 @@ VER["sleep"] = 1.2
 CL.clear()
 REPORT.clear()
 PROMPTS.clear()
-code, r = ask(question=Q, engines=E4, mode="M2")
+_gr5m = CM._r5m_early_grace
+CM._r5m_early_grace = lambda: 0.0      # 이 장면은 5F 「먼저 시작」(유예 없음)을 잰다 — 5M 이 넣은 유예 2초 + 0.5초 간격 확인 + 이 장면의 Gemini 지연 2.5초가 겹쳐
+code, r = ask(question=Q, engines=E4, mode="M2")       #   수 ms 차로 「먼저 시작」이 2.0초·2.5초로 갈리던 흔들림(바꾸기 전 코드 13회 중 4회 실패 실측 · 2026-12-23)을 없앤다. 유예 자체는 test_r5m ④ 가 잰다
 j = wait_done(r["job"], 90)
+CM._r5m_early_grace = _gr5m
 meta = meta_of(j)
 tm = meta.get("timing") or {}
 vstart = min((c["at"] for c in CL if c["kind"] == "verify_light"), default=0)

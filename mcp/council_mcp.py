@@ -14,6 +14,9 @@
   council_result  — 좌석별 답 본문 · 지정/주/보조 모델·일치 · 종합보고서 · 이견 목록(★이견마다 현재 상태) · verdict 5값
   council_resolve — ★회차 5C: 합의부 답을 듣고 결정했으면 이견을 채택·기각·보류로 적는다(측정의 바탕)
 
+회차 5S — council_rollback(Engineers 가 원 대상에 반영한 것 되돌리기·반영 기록 보기) · council_ask 칸 expert·synth_engine·design_out ·
+  서버에 닿지 않을 때 대체 길 안내 1줄(UNREACHABLE_RULE · settings.json 의 unreachable_note 로 바꿈). 환경 변수 MULTIAI_R5S=off 면 5S 이전 그대로.
+
 등록(사용자 범위): claude mcp add --scope user council -- <python> -X utf8 <이 파일>
    원격 모드 기기: claude mcp add --scope user -e MULTIAI_BASE=https://<서버 주소>:<포트> council -- <python> -X utf8 <이 파일>
    (또는 settings.json 에 mode=remote · server=<주소>)
@@ -63,6 +66,13 @@ RESOLVE_RULE = ("합의부 답을 듣고 결정했으면 council_resolve 로 채
                 "잴 수 없다.")
 STATUS_RULE = "긴 M2 는 council_status 로 좌석 답부터 읽고 다른 일을 하다 council_result 로 종합을 받는다."
 WHERE_RULE = ("어느 기기에서 불러도 질의는 서버에서 돈다 · 기록은 서버 지난 기록에 남는다(via = MCP · 부른 기기 이름 = caller.host).")
+_OFF_WORDS = ("off", "0", "false", "no", "끔")
+R5S = str(os.environ.get("MULTIAI_R5S") or "").strip().lower() not in _OFF_WORDS       # 회차 5S 큰 스위치(환경 변수 · 끄면 이 파일도 5S 이전 그대로)
+# 회차 5S(12-20 ②) — 서버에 닿지 않을 때의 대체 길 1줄. 기기마다 다르게 정하려면 settings.json 의 unreachable_note(글)로 바꾼다.
+UNREACHABLE_RULE = (str(_S.get("unreachable_note") or "").strip()
+                    or "서버에 닿지 않으면: ① 1~2분 뒤 한 번 더 부른다 ② 그래도 안 닿으면 이 기기에 합의부 앱을 따로 띄우지 않는다"
+                       "(본체는 서버 한 곳 — 기록이 두 곳으로 갈린다) ③ 급하지 않으면 기다리고, 급하면 사람에게 「합의부 서버 안 닿음」을 알린 뒤 "
+                       "합의부 없이 스스로 판단한 것을 「합의부 미경유」로 적어 둔다.")
 SEAT_CAP = 20000            # council_result 좌석 답 본문 상한(자) — 넘으면 run_dir 파일 경로를 적는다
 FINAL_CAP = 30000
 
@@ -85,7 +95,11 @@ KIND_GUIDE = ("[종류 고르기 — 질의마다 kind 를 스스로 골라 적�
               "받아들이면 council_resolve accept=받아들임(원장 1줄) / "
               "engineers(합의부 Engineers · 회차 5M) = 코드 고치기·짓기·테스트 통과·수치 계산 — 좌석마다 Drive 밖 격리 사본에서 구현 → "
               "기계 검증(verify_cmd · 시간 상한 · 인증값 없는 환경) → 다른 회사 좌석의 익명 코드 리뷰 → 최적안 패치(run 폴더 work/adopted.diff · "
-              "원 저장소 쓰기 0 — 반영은 부른 쪽). 대상 = target(서버 경로) 또는 ★다른 기기에서는 bundle_paths(이 기기 파일·폴더를 묶어 보냄) / "
+              + ("★회차 5S: 검증을 통과한 최적안은 원 대상(target)에 반영한다 — 반영 전 원본 보관 · 반영 뒤 원 대상에서 검증을 한 번 더 · 실패하면 스스로 되돌림 · "
+                 "사람이 되돌리려면 council_rollback(run_id). 반영하지 않으려면 features.apply=false · 첨부 묶음(bundle_paths)은 패치만 돌려주므로 부른 쪽이 반영 · "
+                 "리뷰에는 소스 diff 전부(바이너리는 이름만) · 결함 수와 리뷰 지명이 갈리면 머리에 「채택 갈림」"
+                 if R5S else "원 저장소 쓰기 0 — 반영은 부른 쪽")
+              + "). 대상 = target(서버 경로) 또는 ★다른 기기에서는 bundle_paths(이 기기 파일·폴더를 묶어 보냄) / "
               "design(합의부 Design · 회차 5M) = 아이콘·카드뉴스·화면 한 장 시안 공모 — 좌석당 1~3점 출품 → 익명 전시 → 같은 크기 캡처 → "
               "심사(그림 보는 다른 회사 좌석 · 5항 + 실격) → 결선 → 최우수·차점 · 갤러리 /gallery/<run_id> · 무인이면 assumed(가정한 것) · "
               "★회차 5Q: design_form=video(짧은 홍보·카드뉴스 영상 — 음성·자막 · 최우수는 브랜딩 video/_draft 에 초안 사본) · pptx(발표 양식) · "
@@ -94,7 +108,14 @@ KIND_GUIDE = ("[종류 고르기 — 질의마다 kind 를 스스로 골라 적�
               "쟁점 정리 → 서면 공방 2회 → 증명책임·석명 → 검증대장(법제처 DRF 기계 대조 · 통과 못 한 근거는 판결 이유에서 지움) → 판결(다수결 아님 · "
               "갈리면 다수·소수 그대로) → 항소심 → 반복 분포 · 약점 · 대응전략(★분포는 실제 승소 가능성이 아님). 칸 = legal{form civil|criminal|admin · "
               "side 원고|피고|검사|변호인|양쪽 · repeats 1~5 · instance first|appeal · legal_mode trial|review(서면 검토 = M3·M7·M9 그대로)}. "
-              "★실제 사건은 가명화 켬 그대로(기본 — 외부 좌석에는 가명본만 · 복원표는 서버 로컬) / "
+              + ("★회차 5S: 가명화는 기본 끔(켜려면 legal.pseudo=true — 켜면 좌석에는 가명본만 · 복원표는 서버) / "
+                 if R5S else "★실제 사건은 가명화 켬 그대로(기본 — 외부 좌석에는 가명본만 · 복원표는 서버 로컬) / ")
+              + (" ★회차 5S 전문가 팩: 종류마다 질문 낱말·종류 칸으로 분야 기준(예 research = 국내 법령·판례 / 국제 규범 / 학술 문헌 / 통계 / 기술 문서 / 시사 · "
+                 "legal = 민사·형사·행정 × 단계 + 해상·항공·국제사법·국제법·스포츠 분야 점검 · engineers = 기술 묶음별 구현·리뷰 기준 · design = 꼴별 채점 기준)이 "
+                 "좌석 지시문에 붙는다 — 직접 고르려면 expert 칸(예 \"law_kr+maritime\") · 붙은 팩은 결과 머리 판정 줄 「(팩 …)」 · 끄려면 features.expert=false · "
+                 "design 은 svg·html 출품을 기계 점검(viewBox·가장 작은 글자·바깥 자원·잴 수 있을 때의 글자·바탕 명암비)해 심사 좌석에 넘기고 최우수작을 자동 채택(run 폴더 work/adopted/ · "
+                 "design_out 을 주면 그 폴더에도 사본) · 종합·검증대장을 다른 엔진에 맡기려면 synth_engine(claude·codex·gemini) / "
+                 if R5S else "") +
               "kind 없이 mode 만 주면 직접 설정(지금 동작 그대로). 깊이(level): review 빠름 · deep 심화(기본) · intensive 심층. "
               "council_kinds 로 지금 쓸 수 있는지·종류별 최근 소요를 본다.")
 NO_KIND_LINE = "ⓘ kind 미지정 — council_kinds 를 보고 고를 것(research 찾기 · decision 결정 · 직접 설정은 mode 만)"
@@ -172,7 +193,21 @@ TOOLS = [
                 "features": {"type": "object", "additionalProperties": {"type": ["boolean", "string"]},
                              "description": "(회차 5D) 이번 질의만 기능 켬·끔 {rebut, evidence, guide, attach_cache, late_cap: 참/거짓} — 비우면 규약 기본값 · "
                                             "(회차 5E) 값 칸 rebut_start(\"parallel\" 검증대장과 나란히 · \"after_verify\" 검증대장 끝난 뒤) · "
-                                            "report_effort(종합 단계 노력 \"high\"·\"xhigh\" 등)"},
+                                            "report_effort(종합 단계 노력 \"high\"·\"xhigh\" 등)"
+                                            + (" · (회차 5S) {expert 전문가 팩 · apply 원 대상 반영 · review_full 리뷰에 소스 전부 · design_lint 코드 기계 점검 · "
+                                               "adopt 최우수 자동 채택 · source_tiers 출처 등급 줄 · claude_exec Claude 좌석 명령 실행 · auto_verify 기술 묶음 기본 검증: 참/거짓}"
+                                               if R5S else "")},
+                **({"expert": {"type": "string",
+                               "description": "(회차 5S) 전문가 팩 직접 고르기 — research: law_kr·law_intl·scholarly·stats·tech·news · decision: legal·writing·tech·buy·ops · "
+                                              "engineers: coding·analysis·sim·media·3d · design: svg·html·video·pptx · legal: civil·criminal·admin · "
+                                              "법률 분야를 얹으려면 「+」로(maritime 해상 · aviation 항공 · pil 국제사법 · intl 국제법 · sports 스포츠 — 예 \"law_kr+maritime\"). "
+                                              "비우면 질문 낱말·종류 칸으로 서버가 고른다"},
+                    "synth_engine": {"type": "string", "enum": ["claude", "codex", "gemini"],
+                                     "description": "(회차 5S) 종합·검증대장·사회자(좌석 밖 호출)를 맡을 엔진 — 비우면 규약(r5s.synth.engine) → claude. "
+                                                    "Claude 가 한도에 걸리면 다른 계정 → 다른 엔진 차례로 스스로 넘어가고 머리에 1줄"},
+                    "design_out": {"type": "string",
+                                   "description": "(회차 5S · design) 최우수작 채택본을 더 둘 폴더(서버 기준 경로 · 이미 있는 파일은 덮지 않음) — 비우면 run 폴더 work/adopted/ 만"}}
+                   if R5S else {}),
             },
             "required": [],
         },
@@ -278,12 +313,16 @@ def _alive():
         return False
 
 
+class Unreachable(RuntimeError):
+    """합의부 서버에 닿지 않음(원격 모드) — 도구 실패 글에 대체 길 1줄(UNREACHABLE_RULE)을 붙인다."""
+
+
 def _ensure():
     if _alive():
         return
     if not LOCAL:
-        raise RuntimeError(f"합의부 서버({BASE})에 닿지 않음 — 확인 3단계: ① 사설망·VPN(예: Tailscale)에서 서버가 보이는가 "
-                           "② 브라우저로 <주소>/api/ping 이 {\"app\":\"multiai\"} 인가 ③ 서버에서 앱이 떠 있는가")
+        raise (Unreachable if R5S else RuntimeError)(f"합의부 서버({BASE})에 닿지 않음 — 확인 3단계: ① 사설망·VPN(예: Tailscale)에서 서버가 보이는가 "
+                          "② 브라우저로 <주소>/api/ping 이 {\"app\":\"multiai\"} 인가 ③ 서버에서 앱이 떠 있는가")
     try:
         sys.path.insert(0, ROOT)
         import council as C          # noqa: E402  — 서버(저장소 안)에서만 — 8787 이 비면 대시보드와 같은 명령으로 띄운다
@@ -342,7 +381,8 @@ def tool_ask(a):
     _ensure()
     body = {k: a[k] for k in ("question", "files", "folder", "seat_cfg", "author_company",
                               "exclude_reason", "timeout", "limits", "features", "level") if a.get(k) not in (None, "", [], {})}
-    for k in ("target", "verify_cmd", "pack", "verify_expect", "design_form", "entries", "assumed", "legal", "media_spec", "need_vram_gb"):     # 회차 5M · 5N(legal) — 준 칸만
+    for k in ("target", "verify_cmd", "pack", "verify_expect", "design_form", "entries", "assumed", "legal", "media_spec", "need_vram_gb") \
+            + (("expert", "synth_engine", "design_out") if R5S else ()):     # 회차 5M · 5N(legal) · 5S(전문가 팩·종합 엔진·채택본 폴더) — 준 칸만
         if a.get(k) not in (None, "", [], {}):
             body[k] = a[k]
     if a.get("bundle_paths"):
@@ -496,6 +536,7 @@ def tool_result(a):
                 result_head=r.get("result_head") or {}, dispute_counts=r.get("dispute_counts"),
                 dispute_label=r.get("dispute_label") or "", export=r.get("export") or {},
                 late_answers=r.get("late_answers") or [], resynth=r.get("resynth") or {}, work_files=r.get("work_files") or [],
+                **({"r5s": r["r5s"]} if r.get("r5s") else {}),                                                 # 회차 5S — 전문가 팩·반영·채택 갈림·종합 엔진(있을 때만)
                 note=NOTE + " " + RESOLVE_RULE)
 
 
@@ -537,7 +578,8 @@ def tool_kinds(a):
             raise RuntimeError(f"/api/kinds {st}")
     except Exception as e:
         d = dict(kinds=[dict(kind=k, status="ready") for k in KINDS],                 # 회차 5N — 다섯 종류 모두 됨
-                 guide=KIND_GUIDE, note=f"서버 안 닿음({type(e).__name__}) — 이 파일의 표만")
+                 guide=KIND_GUIDE, note=f"서버 안 닿음({type(e).__name__}) — 이 파일의 표만"
+                                        + (" · " + UNREACHABLE_RULE if R5S and not LOCAL else ""))
     if isinstance(a.get("decide"), dict):
         dd = dict(a["decide"])
         dd.setdefault("question", q)
@@ -550,8 +592,38 @@ def tool_kinds(a):
     return d
 
 
+def tool_rollback(a):
+    """회차 5S — Engineers 가 원 대상에 반영한 것을 되돌린다(run_id) · run_id 를 비우면 반영 기록 목록."""
+    _ensure()
+    rid = str(a.get("run_id") or "").strip()
+    if not rid:
+        st, d = _http("GET", "/api/eng/applied")
+        if st != 200:
+            raise RuntimeError(f"/api/eng/applied {st} — {d.get('error') or d}")
+        return dict(d, note="되돌리려면 council_rollback(run_id=…) · 상태 applied = 반영됨 · rolled_back = 되돌림 · rolled_back_partial = 일부만(충돌 파일 남음)")
+    st, d = _http("POST", "/api/eng/rollback", {"run_id": rid, "force": bool(a.get("force")), "caller": dict(_caller(a), via="MCP")}, timeout=120)
+    if st != 200:
+        raise RuntimeError(f"/api/eng/rollback {st} — {d.get('error') or d}")
+    return dict(d, note=("되돌림 끝 — 고친·뺀 파일은 반영 전 원본으로, 더한 파일은 보관 자리로 옮겼다(지운 것 없음)." if d.get("ok") else
+                         "일부만 되돌림 — conflicts 의 파일은 반영 뒤 다시 고쳐져 그대로 뒀다. 그 파일도 되살리려면 force=true(지금 내용은 보관 자리에 둔다)."))
+
+
 HANDLERS = {"council_ask": tool_ask, "council_status": tool_status, "council_result": tool_result,
             "council_resolve": tool_resolve, "council_resynth": tool_resynth, "council_kinds": tool_kinds}
+if R5S:                                             # 회차 5S — 도구 1개 더함(끄면 목록·차례 종전 그대로)
+    TOOLS.append({
+        "name": "council_rollback",
+        "title": "합의부 반영 되돌리기",
+        "description": ("회차 5S — Engineers 가 검증을 통과한 최적안을 원 대상에 반영한 뒤, 그 반영을 되돌린다(좌석 호출 0 · 언어모델 0). "
+                        "run_id 를 주면 그 run 의 반영을 되돌리고(고친·뺀 파일 = 반영 전 원본으로 · 더한 파일 = 보관 자리로 옮김 · 지우지 않음), "
+                        "비우면 반영 기록 목록(run · 시각 · 상태 · 대상 · 파일 수). 반영 뒤 사람이 다시 고친 파일은 건드리지 않고 conflicts 로 알려 준다 — "
+                        "그 파일까지 되살리려면 force=true. 반영 여부·사유는 council_result 의 r5s.apply 와 결과 머리에 있다."),
+        "inputSchema": {"type": "object", "properties": {
+            "run_id": {"type": "string", "description": "되돌릴 run(비우면 반영 기록 목록)"},
+            "force": {"type": "boolean", "default": False, "description": "반영 뒤 다시 고쳐진 파일도 되살린다(그 파일의 지금 내용은 보관 자리에 둔다)"},
+            "caller": _CALLER_SCHEMA}, "required": []},
+    })
+    HANDLERS["council_rollback"] = tool_rollback
 
 
 # ------------------------------------------------------------------ JSON-RPC(stdio · 줄 단위)
@@ -575,7 +647,7 @@ def handle(msg):
                 "serverInfo": SERVER_INFO,
                 "instructions": ("AI 합의부 — council_ask 로 보내고(곧바로 run_id) council_status 로 진행을 보고 council_result 로 "
                                  "받는다. Perplexity 는 항상 포함(서버가 강제). " + NOTE + " " + STATUS_RULE + " "
-                                 + RESOLVE_RULE + " " + WHERE_RULE)}}
+                                 + RESOLVE_RULE + " " + WHERE_RULE + (" " + UNREACHABLE_RULE if R5S and not LOCAL else ""))}}
         if method == "ping":
             return {"jsonrpc": "2.0", "id": mid, "result": {}}
         if method == "tools/list":
@@ -594,8 +666,10 @@ def handle(msg):
                     "content": [{"type": "text", "text": txt}],
                     "structuredContent": out, "isError": False}}
             except Exception as e:          # 도구 실패는 isError 로(프로토콜 오류 아님)
+                gone = R5S and not LOCAL and isinstance(e, (Unreachable, urllib.error.URLError, socket.timeout, ConnectionError, TimeoutError))
                 return {"jsonrpc": "2.0", "id": mid, "result": {
-                    "content": [{"type": "text", "text": f"[실패] {type(e).__name__}: {e}"}], "isError": True}}
+                    "content": [{"type": "text", "text": f"[실패] {type(e).__name__}: {e}"
+                                 + (f"\n[서버 안 닿음 — 대체 길] {UNREACHABLE_RULE}" if gone else "")}], "isError": True}}
         if method in ("resources/list", "prompts/list"):
             return {"jsonrpc": "2.0", "id": mid, "result": {method.split("/")[0]: []}}
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"없는 메서드: {method}"}}

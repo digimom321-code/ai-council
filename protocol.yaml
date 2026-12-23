@@ -385,6 +385,56 @@ r5q:                      # 회차 5Q(2026-12-18 — 보고 _state/ROUND5Q_20261
   pptx:
     pages: 5
     page_px: 960
+r5s:                      # 회차 5S(2026-12-23) · 기능별 전문성 — 전문가 팩(experts.yaml · council_expert.py) · 꼴별 기계 점검 · 12-18 결정 집행 · 12-20 실사용 결함 · 호출자는 features {expert, apply, review_full, design_lint, source_tiers, claude_exec, auto_verify, adopt: 참/거짓} 와 몸통 칸 expert=<팩 이름> · synth_engine=<좌석> 으로 이번 질의만 덮는다 · kind 없으면 팩은 무관(바이트 같은 동작)
+  enabled: true           # 전체 스위치 — false(또는 환경 변수 MULTIAI_R5S=off)면 5R 까지와 같은 지시문·동작 · 실좌석 측정 전이라 문제가 보이면 이 한 칸으로 되돌린다
+  expert:                 # 종류(kind)의 세부 분야·꼴·단계에 맞는 「전문가 기준」을 좌석 지시문에 붙임 — 팩 글은 experts.yaml(사람이 고쳐 쓴다)
+    enabled:
+      default: true
+    max_chars: 2600       # 한 지시문에 붙는 팩 글 상한(넘으면 줄임 표시)
+  eng:
+    review_full:          # 익명 리뷰에 소스 diff 전부(바이너리 제외 · 파일마다 나눔) + 전문은 리뷰 폴더 파일 — 끄면 5M(앞 12,000자)
+      enabled:
+        default: true
+    review_diff_chars: 60000   # 안마다 지시문에 싣는 diff 글자 상한
+    diff_text_only: true  # 좌석·채택 diff 는 글 파일만 — 바이너리·캐시는 목록으로 따로(끄면 5M: git diff --binary)
+    split_flag: true      # 규칙으로 채택한 안과 리뷰 좌석이 지명한 안이 갈리면 결과 머리에 「채택 갈림」
+    claude_exec:          # 격리 사본 안에서 Claude 좌석이 명령(npm·node·git·ffmpeg·blender …)을 돌릴 수 있게 — 끄면 5M(python·pip·mkdir·mv 만)
+      enabled:
+        default: true
+    auto_verify:          # 검증 명령이 없으면 대상 폴더 기술 묶음의 기본 시험 명령(그 도구가 이 기기에 있을 때만)
+      enabled:
+        default: true
+    copy_secrets: false   # false = 사본에서 .env·키 파일 이름을 뺀다(5M 제외 목록 그대로) · true 로 바꾸면 빼지 않는다 — 사람이 정하는 값
+    apply:                # 검증을 통과한 채택 패치를 원 대상에 반영 — 반영 전후 해시 · 파일별 백업 · 되돌리기(POST /api/eng/rollback · council.py rollback) · 사용자 12-18
+      enabled:
+        default: true
+      verify_after: true  # 반영 뒤 원 대상에서 검증 명령을 다시 돌리고 실패하면 스스로 되돌림
+      max_mb: 200         # 백업 상한(넘으면 반영하지 않고 사유를 적는다)
+      binaries: false     # 바이너리(리뷰 좌석이 내용을 보지 못한 파일)도 반영할지 — 기본 끔: 이름만 알리고 work/adopted.full.diff 에 둔다
+  design:
+    lint:                 # 출품 코드의 사실 점검(viewBox · 외부 참조 · 가장 작은 글자 …)을 심사 좌석에 「기계 점검」으로 건넴
+      enabled:
+        default: true
+    adopt:                # 최우수작을 체계가 채택 — 결과 폴더 adopted/ + design_out(호출 칸·기기 값)이 있으면 그 폴더에도(사용자 12-18)
+      enabled:
+        default: true
+    out: ""               # 채택본을 더 둘 폴더(기기 값은 settings.json protocol.r5s.design.out) · 빈 값 = 결과 폴더만
+  legal:
+    pseudo_default: false # 모의재판 가명화 기본값 — 끔(사용자 12-18) · 켜려면 호출 pseudo=true 또는 이 칸 true
+  research:
+    source_tiers:         # 결론 글의 URL 을 공식·1차 / 학술 / 언론 / 위키·블로그 / 기타로 기계 분류해 결과 머리에 1줄
+      enabled:
+        default: true
+  synth:                  # 좌석 밖 호출(종합·검증대장·사회자·서기)을 맡는 엔진
+    engine: ""            # 빈 값 = claude · codex | gemini 로 바꾸면 Claude 한도와 무관하게 종합(호출 칸 synth_engine 이 앞선다)
+    fallback: [codex, gemini]   # Claude 가 계정 한도·연결 오류로 실패했을 때 차례로 넘길 엔진(빈 목록 = 넘기지 않음)
+    switch_account: true  # 넘기기 전에 등록된 다른 Claude 계정으로 먼저 다시(좌석과 같은 규칙)
+    fail_head: true       # 종합이 끝내 실패하면 결과 머리에 「종합 실패 — 사유」 1줄
+  attach:
+    images: true          # 그림 첨부(png·jpg·webp·gif·bmp)를 파일 경로로 Claude·Codex·Gemini 좌석에 건넴(그림을 직접 엶) · Perplexity 는 경고 1줄
+    more_text: true       # 글 첨부 확장자 넓힘(코드·svg·csv·json·yaml·html …) + .hwpx 본문 추출
+    image_seats: [claude, codex, gemini]
+    image_max_mb: 20
 modes:
   M1:
     name: 빠른 질의

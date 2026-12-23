@@ -13,6 +13,12 @@
   · 좌석 CLI 하위 환경에서도 자격증명처럼 보이는 이름(…KEY·…TOKEN·…SECRET·…PASSWORD·LAW_…)을 뺀다(이 질의만).
   · 사본에 .env·*.bak·키 파일·.git 을 복사하지 않는다(복사는 읽기다 — 열람 금지 대상은 아예 건너뜀).
   · Design 시험 산출물은 채택·등록하지 않는다 — run 폴더에만 둔다.
+
+★회차 5S(2026-12-23 · 값 칸 r5s — 끄면 위 5M 동작 그대로): 사용자 12-18 결정으로 위 가운데 세 줄이 바뀐다 —
+  · 검증을 통과한 채택 안은 원 대상에 반영한다(반영 전후 해시 · 파일별 백업 · 되돌리기 — council_apply.py).
+  · 사본에서 .env·키 파일 이름을 뺄지는 값 칸 r5s.eng.copy_secrets(기본 false = 5M 제외 목록 그대로 · 사람이 정한다).
+  · Design 최우수작은 체계가 채택한다(run 폴더 adopted/ · 값 칸 r5s.design.out 이 있으면 그 폴더에도).
+  그 밖에 전문가 팩(council_expert.py)의 단계별 기준을 좌석 지시문에 붙이고, 리뷰에 소스 diff 전부를 싣고, 패치에서 바이너리·캐시를 가른다.
 """
 import datetime
 import hashlib
@@ -38,6 +44,39 @@ def _cm():
 
 def A(name):
     return _cm().A(name)
+
+
+# ---------- 회차 5S 고리 — 모듈이 없거나 전체 스위치(r5s.enabled · MULTIAI_R5S)가 꺼져 있으면 모두 「끔」(5R 동작 그대로)
+def _cx():
+    import council_expert                     # 전문가 팩 · 값 칸 r5s(같은 폴더 · 표준 라이브러리만)
+    return council_expert
+
+
+def _ap():
+    import council_apply                      # 패치 가르기 · 원 대상 반영 · 되돌리기
+    return council_apply
+
+
+def x_on(job, name):
+    try:
+        return bool(_cx().on(job, name))
+    except Exception:
+        return False
+
+
+def x_val(*path, default=None):
+    try:
+        return _cx().val(*path, default=default)
+    except Exception:
+        return default
+
+
+def _xb(job, stage):
+    """이 질의에 고른 전문가 팩의 단계 글(없으면 '')."""
+    try:
+        return _cx().job_block(job, kind5m(job), stage)
+    except Exception:
+        return ""
 
 
 # ================================================================== 값 칸(protocol.yaml r5m — 없으면 내장 기본)
@@ -250,6 +289,8 @@ def prepare(d, kinfo):
         except (TypeError, ValueError):
             info["entries"] = 2
         info["assumed"] = [str(x)[:200] for x in (d.get("assumed") or [])][:10] if isinstance(d.get("assumed"), list) else []
+        if str(d.get("design_out") or "").strip():                       # 회차 5S — 채택본을 더 둘 폴더(호출 칸 · 없으면 값 칸 r5s.design.out)
+            info["design_out"] = str(d.get("design_out")).strip()[:500]
     return d, info
 
 
@@ -289,7 +330,8 @@ def _sec(t0):
 # ================================================================== Engineers — 격리 사본 · 해시 · 검증 실행
 def _ignore(extra=None):
     c = r5m_conf("eng")
-    pats = list(c.get("copy_ignore") or []) + list(c.get("secret_ignore") or []) + list(extra or [])
+    sec = [] if x_val("eng", "copy_secrets", default=False) else list(c.get("secret_ignore") or [])   # 회차 5S — 값 칸 r5s.eng.copy_secrets 가 true 일 때만 비밀 계열 이름을 빼지 않는다(기본 false = 5M 목록)
+    pats = list(c.get("copy_ignore") or []) + sec + list(extra or [])
     return shutil.ignore_patterns(*pats)
 
 
@@ -329,7 +371,7 @@ def tree_hash(root, ignore=None):
 
 def count_skipped(root):
     """사본에서 뺀 비밀 계열 이름 수(값은 읽지 않음)."""
-    if not root or not os.path.isdir(root):
+    if not root or not os.path.isdir(root) or x_val("eng", "copy_secrets", default=False):
         return 0
     sig = shutil.ignore_patterns(*(r5m_conf("eng").get("secret_ignore") or []))
     cig = shutil.ignore_patterns(*(r5m_conf("eng").get("copy_ignore") or []))
@@ -379,7 +421,8 @@ def make_copy(src, dst):
     if tot > int(c.get("copy_max_mb") or 300) * 1024 * 1024 or nf > int(c.get("copy_max_files") or 20000):
         raise ValueError(f"대상이 사본 상한을 넘음 — {nf}파일 {tot // 1048576}MB")
     with open(os.path.join(dst, ".gitignore_council"), "w", encoding="utf-8") as fh:
-        fh.write("__pycache__/\n*.pyc\n.council_tmp/\n")
+        fh.write(_ap().ignore_text(dst, more=bool(x_val("eng", "diff_text_only", default=False)),     # 회차 5S — 캐시·백업·빌드 산출을 패치에서 뺌(끄면 5M 세 줄)
+                                   extra=x_val("eng", "diff_ignore", default=None)))
     _git(["init", "-q"], dst)
     _git(["config", "core.excludesFile", ".gitignore_council"], dst)
     _git(["add", "-A"], dst)
@@ -459,11 +502,11 @@ def _kill_tree(pid):
         pass
 
 
-def run_verify(cmd, cwd, timeout):
-    """검증 명령 실행(사본 안 · 허용 환경 · 시간 상한) → dict(rc, sec, timeout, tail, out)."""
+def run_verify(cmd, cwd, timeout, env=None):
+    """검증 명령 실행(사본 안 · 허용 환경 · 시간 상한) → dict(rc, sec, timeout, tail, out). env = 회차 5S 반영 뒤 재검증(원 대상 안에 가짜 홈을 만들지 않게 밖의 홈)."""
     if not cmd:
         return dict(rc=None, sec=0, timeout=False, tail="(검증 명령 없음)", out="", ran=False)
-    env = clean_env(cwd)
+    env = env or clean_env(cwd)
     t0 = time.time()
     kw = dict(cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
     if os.name == "nt":
@@ -539,8 +582,16 @@ def media_frames(cwd, work_dir, label):
 
 
 # ---------- 좌석 지시문
-def _role(job):
-    return str(_cm()._ck().kind_role(kind5m(job)) or "").strip()
+def _role(job, stage=""):
+    """종류 역할 글 — stage 를 주면 회차 5S 전문가 팩의 그 단계 기준을 뒤에 붙인다(팩 없음·끔 = 역할 글 그대로)."""
+    base = str(_cm()._ck().kind_role(kind5m(job)) or "").strip()
+    xb = _xb(job, stage) if stage else ""
+    if xb and stage in ("review", "judge"):               # 리뷰·심사 좌석에 「구현·출품 지시」가 그대로 붙던 것(5M)을 그 단계 역할 글로 — 자료에 없으면 종전 그대로
+        try:
+            base = _cx().stage_role(kind5m(job), stage) or base
+        except Exception:
+            pass
+    return (base + "\n\n" + xb).strip() if xb else base
 
 
 def _task(job):
@@ -616,7 +667,8 @@ def _py_excerpt(src, task, room):
 
 def impl_prompt(job, key, ws, info, text_only):
     vc = info.get("verify_cmd_used") or "(없음 — 스스로 확인할 길을 찾되 원 경로는 건드리지 않는다)"
-    head = (_role(job) + "\n\n" if _role(job) else "") + "[과제]\n" + _task(job) + "\n\n"
+    _rl = _role(job, "impl")
+    head = (_rl + "\n\n" if _rl else "") + "[과제]\n" + _task(job) + "\n\n"
     if info.get("pack") in ("media", "3d", "sim"):                     # 회차 5Q — 도구형 팩: 도구 경로 · 산출 기준(그 밖 팩은 바이트 같음)
         import council_media as CMED
         pl = info.get("placement") or {}
@@ -639,12 +691,14 @@ def impl_prompt(job, key, ws, info, text_only):
 
 
 def review_prompt(job, items, info):
-    L = [(_role(job) + "\n\n" if _role(job) else ""), "[익명 코드 리뷰] 아래 과제에 대해 여러 안(작가 이름 가림)이 낸 패치와 기계 검증 결과다. "
+    _rl = _role(job, "review")
+    L = [(_rl + "\n\n" if _rl else ""), "[익명 코드 리뷰] 아래 과제에 대해 여러 안(작가 이름 가림)이 낸 패치와 기계 검증 결과다. "
          "안마다 결함(틀린 동작 · 과제 미충족 · 회귀 위험 · 불필요한 변경)을 짚어라. 순위·투표가 아니라 결함 목록이다.\n",
          "[과제]\n" + _task(job) + "\n"]
     for x in items:
         L.append(f"\n### 안 {x['letter']}\n검증: {x['vline']}\n" + (f"산출 영상 대표 프레임 6장 띠: `{x['png']}`(작업 폴더에서 직접 열어 본다 — 빈 화면·잘림·움직임 결함도 결함)\n"
-                                                                if x.get("png") else "") + f"```diff\n{x['diff'][:12000]}\n```\n")
+                                                                if x.get("png") else "") + (x.get("extra") or "")
+                 + f"```diff\n{x['diff_show'] if x.get('diff_show') is not None else x['diff'][:12000]}\n```\n")   # 회차 5S — diff_show = 소스 diff 전부(상한 넘으면 파일마다 고르게)
     L.append("\n[내는 꼴 — 기계가 읽는다] 안마다 「### 안 X」 제목 아래 결함을 한 줄씩 「- [상|중|하] 내용」으로 적는다. "
              "결함이 없으면 「- 없음」 한 줄. 마지막에 「가장 나은 안: X — 이유 한 줄」.")
     return "".join(L)
@@ -667,6 +721,32 @@ def parse_review(text, lets):
         if m:
             out[cur].append((m.group(1), m.group(2).strip()[:300]))
     return out
+
+
+_NOM = re.compile(r"가장\s*나은\s*안\s*[:：]?\s*(?:안\s*)?\**\s*([A-Z])\b")
+
+
+def parse_nominee(text, lets):
+    """리뷰 글의 「가장 나은 안: X」 → X(그 좌석이 본 안 가운데 하나일 때만) · 없으면 ''."""
+    got = [m.group(1) for m in _NOM.finditer(text or "")]
+    got = [x for x in got if x in (lets or [])]
+    return got[-1] if got else ""
+
+
+def split_of(best, reviews, lab=None):
+    """회차 5S — 규칙으로 고른 안과 리뷰 좌석이 지명한 안이 갈리는가(다수결이 아니라 「갈렸다」는 표시만).
+       그 리뷰 좌석이 채택 안을 실제로 봤을 때만 센다(자기 회사 안은 보지 않으므로). → dict(split, best, noms, line) 또는 {}."""
+    if not best or not reviews:
+        return {}
+    noms = {r["by"]: r.get("nom") or "" for r in reviews if r.get("nom")}
+    bl = best.get("letter")
+    diff = {by: x for by, x in noms.items() if x != bl and any(bl in (r.get("letters") or []) for r in reviews if r["by"] == by)}
+    lab = lab or (lambda x: x)
+    line = ""
+    if diff:
+        line = (f"⚠ 채택 갈림 — 규칙(검증 통과 → [상] 결함 → 결함 가중 → 바뀐 줄)은 안 {bl}, 리뷰 좌석 "
+                + " · ".join(f"{lab(by)} 는 안 {x}" for by, x in sorted(diff.items())) + " 를 가장 낫다고 봄(결과 「3. 리뷰 요지」 — 사람이 볼 것)")
+    return dict(split=bool(diff), best=bl, noms=noms, diff=diff, line=line)
 
 
 def best_order(rows, grade=None):
@@ -754,6 +834,20 @@ def eng_run(job):
     base = os.path.join(root, "_base")
     cinfo = make_copy(tgt, base)
     vcmd = info.get("verify_cmd") or default_cmd(pack, base)
+    if not info.get("verify_cmd") and x_on(job, "auto_verify"):          # 회차 5S — 호출자가 검증 명령을 주지 않았을 때: 무엇으로 쟀는지 밝히고, 없는 도구로 재지 않는다
+        try:
+            if vcmd and "-m pytest" in vcmd and not _cx()._has_mod("pytest"):
+                vcmd = ""                                                # 5M 기본(pytest)인데 이 기기 파이썬에 pytest 가 없다 — 전 안 FAIL 대신 검증 SKIP
+                _cx().warn(job, "ⓘ 기본 시험 명령(pytest)을 쓰지 않음 — 이 기기 파이썬에 pytest 없음(검증 SKIP · verify_cmd 를 주면 그 명령으로 잰다)")
+            elif vcmd:
+                info["verify_cmd_src"] = "분야 팩 기본 명령"
+            elif pack == "coding":                                       # 기술 묶음의 기본 시험 명령(그 도구가 이 기기에 있을 때만)
+                _st = (_cx().job_pick(job).get("stack") or _cx().stack_of(base))
+                vcmd = _cx().default_verify(base, _st)
+                if vcmd:
+                    info["verify_cmd_src"] = f"기술 묶음 기본({_st})"
+        except Exception:
+            pass
     info["verify_cmd_used"] = vcmd
     info["copy"] = cinfo
     info["skipped_secret"] = count_skipped(tgt) if tgt and os.path.isdir(tgt) else 0
@@ -778,9 +872,12 @@ def eng_run(job):
         c = dict((job.get("cfg") or {}).get(k) or {})
         if k != "pplx":
             c.update(_ws=d, _ws_write="1")
+            if x_on(job, "claude_exec"):
+                c["_ws_exec"] = "1"                                       # 회차 5S — 격리 사본 안에서 Claude 좌석도 명령 실행(_claude_tool_args · 다른 좌석은 원래 열려 있음)
         job["cfg"][k] = c
     job["phase"] = "answer"
     out_rows = {}
+    text_only_on = bool(x_val("eng", "diff_text_only", default=False))    # 회차 5S — 패치는 글 파일만 · 바이너리는 목록으로
 
     def one(k):
         if k not in seats:
@@ -819,6 +916,10 @@ def eng_run(job):
             ps = ps and me["ok"]
         out_rows[k] = dict(seat=k, ok=ok, applied=applied, how=how, diff=diff, add=add, dele=dele, files=nf,
                            verify=v, expect=ex, passed=ps, frames=frames)
+        if text_only_on and applied:                                     # 회차 5S — 바이너리 덩어리는 패치에서 빼고 이름만(전체 패치는 diff_full)
+            td, bins = _ap().text_only(diff)
+            if bins:
+                out_rows[k].update(diff=td, diff_full=diff, bins=bins)
         if me is not None:
             out_rows[k]["media"] = {x: me.get(x) for x in ("ok", "defects", "file", "strip", "preview", "inspect")}
         if tool and v.get("ran"):
@@ -846,6 +947,24 @@ def eng_run(job):
                 shutil.copy2(os.path.join(job.get("run_dir") or root, st), os.path.join(rvdir, f"안_{lets[s]}.png"))
                 out_rows[s]["review_png"] = f"안_{lets[s]}.png"
     reviews = []
+    rfull = {}
+    if eng_on(job, "review") and len(order) >= 1 and lv != "review" and x_on(job, "review_full"):
+        # 회차 5S — 리뷰 좌석에 소스 diff 전부: 상한(값 칸 review_diff_chars) 안이면 지시문에 다 싣고, 넘으면 파일마다 고르게 나눠 싣되
+        #   전문을 리뷰 폴더의 「안_X.diff」로 두어 좌석이 직접 열어 보게 한다(작업 폴더 = 리뷰 폴더 · 읽기 전용 — 그림 리뷰와 같은 꼴)
+        rvdir = rvdir or os.path.join(wd0, "review")
+        os.makedirs(rvdir, exist_ok=True)
+        _cap = int(x_val("eng", "review_diff_chars", default=60000) or 60000)
+        for s_ in order:
+            fn_ = f"안_{lets[s_]}.diff"
+            _w(os.path.join(rvdir, fn_), out_rows[s_]["diff"])
+            shown, fi = _ap().fit(out_rows[s_]["diff"], _cap, fn_)
+            bins_ = out_rows[s_].get("bins") or []
+            ex_ = (f"패치 전문: `{fn_}`(작업 폴더에서 직접 열어 본다 — {fi['total']:,}자 · 파일 {fi['files']}개"
+                   + (f" · 아래에는 {fi['cut_files']}개 파일을 줄여 실었다" if fi["cut_files"] else " · 아래가 전부다") + ")\n"
+                   + (f"바이너리 {len(bins_)}개(패치에서 뺌 — 이름만): " + ", ".join(bins_[:12]) + (" …" if len(bins_) > 12 else "") + "\n" if bins_ else ""))
+            rfull[s_] = dict(show=shown, extra=ex_, info=fi)
+        info["review_full"] = dict(cap=_cap, cut={lets[s_]: rfull[s_]["info"]["cut_files"] for s_ in order if rfull[s_]["info"]["cut_files"]},
+                                   chars={lets[s_]: rfull[s_]["info"]["total"] for s_ in order})
     if eng_on(job, "review") and len(order) >= 1 and lv != "review":
         comp = {k: _cm().company_of(k) for k in job["engines"]}
         revs = [k for k in ("claude", "codex", "gemini") if k in seats][:2] or [k for k in seats if k != "pplx"][:1]
@@ -854,6 +973,7 @@ def eng_run(job):
         def rv(k):
             items = [dict(letter=lets[s], diff=out_rows[s]["diff"], vline=_vline(out_rows[s]["verify"], out_rows[s]["expect"]) + _mvline(out_rows[s]),
                           png=out_rows[s].get("review_png", ""))
+                     | (dict(diff_show=rfull[s]["show"], extra=rfull[s]["extra"]) if s in rfull else {})
                      for s in order if comp.get(s) != comp.get(k)]
             items.sort(key=lambda x: x["letter"])
             if not items:
@@ -872,7 +992,8 @@ def eng_run(job):
             else:
                 ok, out, _ = seat(job, k, review_prompt(job, items, info), "eng_review", "익명 코드 리뷰")
             pr = parse_review(out, [x["letter"] for x in items])
-            reviews.append(dict(by=k, letters=[x["letter"] for x in items], parsed=pr, text=out[-6000:], ok=ok))
+            reviews.append(dict(by=k, letters=[x["letter"] for x in items], parsed=pr, text=out[-6000:], ok=ok,
+                                nom=parse_nominee(out, [x["letter"] for x in items])))
         ths = [threading.Thread(target=rv, args=(k,), daemon=True) for k in revs]
         for th in ths:
             th.start()
@@ -891,12 +1012,33 @@ def eng_run(job):
         merged = merge_pass(job, root, base, ranked[:2], vcmd, vt, info)
         if merged and merged.get("pass") and not best.get("pass"):
             best = merged
+    if x_val("eng", "split_flag", default=False) and best and best is not merged:     # 회차 5S — 채택 갈림(규칙 ≠ 리뷰 지명)
+        sp = split_of(best, reviews, _cm()._seat_label)
+        if sp:
+            info["split"] = {x: sp[x] for x in ("split", "best", "noms", "diff")}
+            if sp.get("line"):
+                info["split"]["line"] = sp["line"]
+                _cx().warn(job, sp["line"])
+    ap = None
+    if x_on(job, "apply"):                                               # 회차 5S — 검증을 통과한 채택 안을 원 대상에 반영(사용자 12-18)
+        try:
+            ap = apply_best(job, info, best, root, tgt, h0, vcmd, vt, tool)
+        except Exception as e:
+            ap = dict(done=False, why=f"반영 예외 — {type(e).__name__}: {e}"[:240])
+        info["apply"] = ap
+        _cx().warn(job, ("ⓘ 원 대상에 반영함 — " + ap.get("line", "") if ap.get("done") else
+                         ("⚠ " if ap.get("rolled_back") else "ⓘ ") + "원 대상에 반영하지 않음 — " + str(ap.get("why") or "")))
+        job.setdefault("_r5s", {})["apply"] = {x: ap.get(x) for x in ("done", "why", "counts", "rolled_back", "manifest") if ap.get(x) is not None}
     # work/ — 안마다 .diff · 채택 패치(머리 1줄)
     wd = os.path.join(job.get("run_dir") or root, "work")
     os.makedirs(wd, exist_ok=True)
     wfiles = []
     hdr = ("# 원 저장소에 쓰지 않음 — 반영은 부른 쪽(`git apply --check adopted.diff` 뒤 `git apply adopted.diff`) · 합의부 Engineers run "
            + rid + "\n")
+    if ap is not None:
+        hdr = (("# 원 대상에 반영함 — " + ap.get("line", "") + f" · 되돌리기: python council.py rollback {rid}") if ap.get("done") else
+               ("# 원 대상에 반영하지 않음 — " + str(ap.get("why") or "") + " · 손으로 반영: `git apply --check adopted.diff` 뒤 `git apply adopted.diff`")
+               ) + " · 합의부 Engineers run " + rid + "\n"
     for r in rows:
         if r.get("applied"):
             fn = f"eng_{r['letter']}_{r['seat']}.diff"
@@ -908,6 +1050,12 @@ def eng_run(job):
     if best:
         _w(os.path.join(wd, "adopted.diff"), hdr + best["diff"])
         wfiles.append(dict(name="adopted.diff", rel="work/adopted.diff", size=len((hdr + best["diff"]).encode("utf-8"))))
+        if best.get("diff_full"):                                        # 회차 5S — 바이너리까지 든 전체 패치(글 패치와 따로)
+            _w(os.path.join(wd, "adopted.full.diff"), hdr + best["diff_full"])
+            wfiles.append(dict(name="adopted.full.diff", rel="work/adopted.full.diff", size=len((hdr + best["diff_full"]).encode("utf-8"))))
+    if rfull and os.path.isdir(os.path.join(wd, "review")):               # 리뷰 좌석이 본 패치 전문(안 기호 이름)
+        for s_ in order:
+            wfiles.append(dict(name=f"review/안_{lets[s_]}.diff", rel=f"work/review/안_{lets[s_]}.diff", size=0))
     for r in rows:
         for fr in r.get("frames") or []:
             wfiles.append(dict(name=os.path.basename(fr), rel=fr, size=0))
@@ -929,13 +1077,16 @@ def eng_run(job):
     info.update(hash_before=h0, hash_after=h1, hash_files=n0, hash_same=(h0 == h1), keep=keep, sec=_sec(t0),
                 seats=seats, best=(best or {}).get("letter"), best_seat=(best or {}).get("seat"))
     job["_eng"] = dict(rows=[{x: r.get(x) for x in ("seat", "letter", "applied", "how", "add", "del", "files", "pass", "vline",
-                                                     "defects", "reviewed_by", "expect", "frames") + (("media", "worker") if tool else ())}
+                                                     "defects", "reviewed_by", "expect", "frames") + (("media", "worker") if tool else ())
+                              + (("bins",) if r.get("bins") else ())}
                              | dict(tail=(r.get("verify") or {}).get("tail", "")[-1200:]) for r in rows],
-                       reviews=[dict(by=x["by"], letters=x["letters"], ok=x["ok"]) for x in reviews],
+                       reviews=[dict(by=x["by"], letters=x["letters"], ok=x["ok"]) | (dict(nom=x["nom"]) if x.get("nom") and "split" in info else {})
+                                for x in reviews],
                        merged=({x: merged.get(x) for x in ("pass", "vline", "add", "del")} if merged else None),
                        info={x: info.get(x) for x in ("target_src", "pack", "verify_cmd_used", "baseline", "copy", "skipped_secret",
                                                        "hash_before", "hash_after", "hash_files", "hash_same", "keep", "sec", "seats",
-                                                       "best", "best_seat", "bundle_files") + (("placement", "media_spec", "need_vram_gb") if tool else ())},
+                                                       "best", "best_seat", "bundle_files") + (("placement", "media_spec", "need_vram_gb") if tool else ())
+                             + tuple(x for x in ("apply", "split", "verify_cmd_src", "review_full") if x in info)},
                        env_names=next(((r.get("verify") or {}).get("env_names") for r in rows if (r.get("verify") or {}).get("ran")),
                                       bv.get("env_names") or sorted(clean_env(base))),
                        strip_names=strip_names())
@@ -949,18 +1100,22 @@ def merge_pass(job, root, base, top2, vcmd, vt, info):
     """합친 패치 — 1위 안을 적용한 새 사본에서 Claude 가 2위 안의 좋은 점을 합친다 → 다시 검증."""
     d = os.path.join(root, "merge")
     shutil.copytree(base, d)
-    ok_a, _ = apply_diff(d, top2[0]["diff"])
+    ok_a, _ = apply_diff(d, top2[0].get("diff_full") or top2[0]["diff"])
     if not ok_a:
         return None
     _git(["add", "-A"], d)
     _git(["commit", "-q", "-m", "top1"], d)
     c = dict((job.get("cfg") or {}).get("claude") or {})
     c.update(_ws=d, _ws_write="1")
+    if x_on(job, "claude_exec"):
+        c["_ws_exec"] = "1"
     saved = job["cfg"].get("claude")
     job["cfg"]["claude"] = c
-    p = ((_role(job) + "\n\n") if _role(job) else "") + ("[합친 패치] 작업 폴더에는 1위 안이 이미 적용돼 있다. 아래 2위 안에서 1위 안에 없는 좋은 점만 골라 "
+    _rl = _role(job, "merge")
+    _mcap = int(x_val("eng", "review_diff_chars", default=15000) or 15000) if x_on(job, "review_full") else 15000
+    p = ((_rl + "\n\n") if _rl else "") + ("[합친 패치] 작업 폴더에는 1위 안이 이미 적용돼 있다. 아래 2위 안에서 1위 안에 없는 좋은 점만 골라 "
          "작업 폴더 파일에 합쳐라(나쁜 점·충돌은 버린다). 이 폴더 밖에는 쓰지 않는다.\n[과제]\n" + _task(job)
-         + f"\n[검증 명령] {vcmd}\n\n[2위 안]\n```diff\n{top2[1]['diff'][:15000]}\n```\n\n답에는 합친 요지 3줄.")
+         + f"\n[검증 명령] {vcmd}\n\n[2위 안]\n```diff\n{top2[1]['diff'][:_mcap]}\n```\n\n답에는 합친 요지 3줄.")
     try:
         seat(job, "claude", p, "eng_merge", "합친 패치")
     finally:
@@ -969,8 +1124,83 @@ def merge_pass(job, root, base, top2, vcmd, vt, info):
     diff, add, dele, _ = copy_diff(d)
     v = run_verify(vcmd, d, vt) if vcmd else dict(ran=False)
     ex = check_expect(v.get("out", ""), info.get("verify_expect")) if v.get("ran") else []
-    return dict(seat="합침", letter="합침", diff=diff, add=add, **{"del": dele}, pass_=None, vline=_vline(v, ex),
-                **{"pass": bool(_passed(v, ex))}, applied=bool(diff.strip()), defects=[])
+    out = dict(seat="합침", letter="합침", diff=diff, add=add, **{"del": dele}, pass_=None, vline=_vline(v, ex),
+               **{"pass": bool(_passed(v, ex))}, applied=bool(diff.strip()), defects=[])
+    if x_val("eng", "diff_text_only", default=False) and out["applied"]:   # 회차 5S — 합친 패치도 글 파일만(전체는 diff_full)
+        td, bins = _ap().text_only(diff)
+        if bins:
+            out.update(diff=td, diff_full=diff, bins=bins)
+    return out
+
+
+def applied_root():
+    """반영 기록 자리 — <격리 자리>/_applied/<run>/(manifest.json · before/ · after/) · Drive 밖."""
+    return os.path.join(local_root(), "_applied")
+
+
+def apply_best(job, info, best, root, tgt, h0, vcmd, vt, tool=False):
+    """회차 5S — 검증을 통과한 채택 안을 원 대상에 반영한다(사용자 12-18 결정 · 설계도 v1.3 §6-1).
+       조건: 채택 안이 기계 검증 통과(SKIP 은 통과가 아니다) · 대상이 이 기기의 경로 · 사본을 뜬 뒤 원 대상이 바뀌지 않음.
+       어긋나면 반영하지 않고 사유만 — 채택 패치는 work/adopted.diff 에 그대로 있다. → dict(done, why | line, counts, files, manifest, verify_after, rolled_back)."""
+    AP = _ap()
+    src = info.get("target_src") or ""
+    why = ""
+    if not best:
+        why = "채택 안 없음"
+    elif not best.get("pass"):
+        why = ("채택 안이 검증을 통과하지 못함" if info.get("verify_cmd_used") else
+               "검증 명령 없음(SKIP 은 통과가 아니다) — verify_cmd 를 주면 통과한 안을 반영한다")
+    elif not tgt or not os.path.exists(tgt):
+        why = "원 대상 없음(빈 폴더에서 새로 지음) — 결과는 run 폴더 work/"
+    elif src == "첨부 묶음":
+        why = "첨부 묶음으로 부름 — 원본이 부른 기기에 있어 여기서 반영할 수 없다(부른 쪽이 work/adopted.diff 적용)"
+    else:
+        h_now, _ = tree_hash(tgt)
+        if h_now != h0:
+            why = "원 대상이 사본을 뜬 뒤 바뀜 — 덮어쓰지 않음"
+    if why:
+        return dict(done=False, why=why)
+    copy_dir = os.path.join(root, "merge" if best.get("seat") == "합침" else best["seat"])
+    rows = AP.changed(copy_dir, _git)
+    cfg = x_val("eng", "apply", default={}) or {}
+    bins = set(best.get("bins") or [])
+    held = []
+    if bins and not _truthy(cfg.get("binaries", False)):                  # 바이너리는 리뷰 좌석이 내용을 보지 못한 것 — 기본은 반영하지 않는다(값 칸 apply.binaries)
+        held = [p for _, p in rows if p in bins]
+        rows = [(st, p) for st, p in rows if p not in bins]
+    man = AP.apply_copy(copy_dir, tgt, job["id"], applied_root(), rows, max_mb=cfg.get("max_mb") or 200,
+                        note=f"합의부 Engineers 안 {best.get('letter')}({best.get('seat')})")
+    if not man.get("ok"):
+        return dict(done=False, why=str(man.get("why") or man.get("state") or "반영 실패"), skipped=man.get("skipped") or [])
+    cnt = man.get("counts") or {}
+    out = dict(done=True, counts=cnt, files=[f["path"] for f in man.get("files") or []][:200], n=len(man.get("files") or []),
+               skipped=(man.get("skipped") or []) + [dict(path=p, why="바이너리 — 반영하지 않음(work/adopted.full.diff · 보관 사본)") for p in held],
+               manifest=man.get("manifest"), at=man.get("at"))
+    out["line"] = (f"파일 {out['n']}개(더함 {cnt.get('A', 0)} · 고침 {cnt.get('M', 0)} · 뺌 {cnt.get('D', 0)})"
+                   + (f" · 바이너리 {len(held)}개는 반영하지 않음" if held else ""))
+    if _truthy(cfg.get("verify_after", True)) and vcmd and not tool:      # 원 대상에서 같은 검증 명령을 다시 — 실패하면 스스로 되돌림
+        cwd = tgt if os.path.isdir(tgt) else os.path.dirname(tgt)
+        venv_ = clean_env(None)
+        venv_["PYTHONDONTWRITEBYTECODE"] = "1"                            # 원 대상에 찌꺼기를 남기지 않는다(__pycache__ · .pytest_cache)
+        venv_["PYTEST_ADDOPTS"] = (str(venv_.get("PYTEST_ADDOPTS") or "") + " -p no:cacheprovider").strip()
+        v = run_verify(vcmd, cwd, vt, env=venv_)
+        ex = check_expect(v.get("out", ""), info.get("verify_expect")) if v.get("ran") else []
+        okv = _passed(v, ex)
+        out["verify_after"] = dict(passed=okv, line=_vline(v, ex), tail=(v.get("tail") or "")[-800:])
+        out["line"] += " · 반영 뒤 원 대상 검증 " + ("통과" if okv else "실패")
+        if okv is False:
+            rb = AP.rollback(job["id"], applied_root(), why="반영 뒤 원 대상 검증 실패")
+            out.update(done=False, rolled_back=True, rollback={x: rb.get(x) for x in ("ok", "state", "restored", "conflicts")},
+                       why="반영 뒤 원 대상에서 검증 실패 — 스스로 되돌림(" + _vline(v, ex) + ")"
+                           + ("" if rb.get("ok") else " · ★되돌리지 못한 파일 " + str(len(rb.get("conflicts") or []))))
+    elif tool:
+        out["line"] += " · 반영 뒤 재검증 생략(도구형 팩 — 렌더를 다시 돌리지 않음)"
+    return out
+
+
+def rollback(run_id, force=False):
+    """회차 5S — 반영 되돌리기(화면·CLI·MCP 공용) → dict(ok, state, restored, conflicts, target)."""
+    return _ap().rollback(str(run_id), applied_root(), force=bool(force), why="사람이 되돌림")
 
 
 def keep_copies(root, rid):
@@ -1031,8 +1261,19 @@ def eng_final_md(job, rows, reviews, best, merged, info):
         L.append("- 채택할 패치 없음 — 어느 좌석도 적용되는 변경을 내지 못함")
     L.append(f"- 검증 통과 {len(passed)}/{len(rows)}안 · 검증 명령 `{info.get('verify_cmd_used') or '없음'}` · 기준(고치기 전) "
              + ("통과" if (info.get("baseline") or {}).get("passed") else "실패" if (info.get("baseline") or {}).get("passed") is False else "안 돌림"))
-    L.append("- 원 대상 쓰기 0 — " + ("해시 전·후 같음" if info.get("hash_same") else "★해시 전·후 다름(다른 프로세스가 고쳤을 수 있음 — 안전 부록)")
-             + " · 채택 패치는 run 폴더 `work/adopted.diff`(반영은 부른 쪽)")
+    ap = info.get("apply")                                               # 회차 5S — 원 대상 반영(값 칸 r5s.eng.apply · 끄면 None = 5M 글 그대로)
+    if ap is None:
+        L.append("- 원 대상 쓰기 0 — " + ("해시 전·후 같음" if info.get("hash_same") else "★해시 전·후 다름(다른 프로세스가 고쳤을 수 있음 — 안전 부록)")
+                 + " · 채택 패치는 run 폴더 `work/adopted.diff`(반영은 부른 쪽)")
+    elif ap.get("done"):
+        L.append("- 원 대상에 반영함 — " + ap.get("line", "") + f" · 되돌리기 `python council.py rollback {job.get('id')}`(반영 전 원본 보관)")
+    else:
+        L.append("- 원 대상에 반영하지 않음 — " + str(ap.get("why") or "") + " · 채택 패치는 run 폴더 `work/adopted.diff`"
+                 + ("" if info.get("hash_same") else " · ★원 대상 해시 전·후 다름(안전 부록)"))
+    if (info.get("split") or {}).get("line"):
+        L.append("- " + info["split"]["line"].lstrip("⚠ "))
+    if info.get("verify_cmd_src"):
+        L.append(f"- 검증 명령은 호출자가 주지 않아 {info['verify_cmd_src']}을 썼다: `{info.get('verify_cmd_used') or ''}`")
     if merged:
         L.append(f"- 합친 패치: {merged.get('vline')} · " + ("채택" if best is merged else "채택 안 함(1위 안이 통과)"))
     L += ["", "## 2. 검증표", "", "| 안 | 좌석 | 적용됨 | 통과 | 검증 | 실패 꼬리 | 바뀐 줄 | 리뷰 결함 |", "|---|---|---|---|---|---|---|---|"]
@@ -1052,16 +1293,39 @@ def eng_final_md(job, rows, reviews, best, merged, info):
                  + " · 순위·투표 아님 — 결함 목록만")
     L += ["", "## 4. 채택 패치", ""]
     if best:
-        L += ["`work/adopted.diff` — 머리 1줄: 「원 저장소에 쓰지 않음 — 반영은 부른 쪽」", "", "```diff",
+        L += [("`work/adopted.diff` — 머리 1줄: 「원 저장소에 쓰지 않음 — 반영은 부른 쪽」" if ap is None else
+               "`work/adopted.diff` — 머리 1줄에 반영 여부·되돌리는 명령"
+               + (f" · 바이너리 {len(best.get('bins') or [])}개는 패치에서 빼고 `work/adopted.full.diff` 에(이름: " + ", ".join((best.get("bins") or [])[:8]) + ")"
+                  if best.get("bins") else "")), "", "```diff",
               "\n".join(best["diff"].splitlines()[:150]) + ("\n… (전문은 work/adopted.diff)" if best["diff"].count("\n") > 150 else ""), "```"]
     else:
         L.append("- 없음")
-    L += ["", "## 5. 반영하는 법", "",
-          "1. run 폴더 `work/adopted.diff` 를 원 저장소 뿌리에 두고 `git apply --check adopted.diff` 로 먼저 확인한다(머리 1줄은 주석이라 무시된다).",
-          "2. 통과하면 `git apply adopted.diff` → 같은 검증 명령을 원 저장소에서 다시 돌린다.",
-          "3. 반영 여부는 부른 쪽이 정한다 — 합의부는 원 저장소에 쓰지 않았다.", "",
-          "## 지금 정해야 할 것", ""]
-    L.append(f"- 채택 패치(안 {best['letter']})를 원 저장소에 반영할지 — 부른 쪽" if best else "- 패치 없음 — 과제를 다시 쓰거나 검증 명령을 고쳐 다시 부를지")
+    if ap is None:
+        L += ["", "## 5. 반영하는 법", "",
+              "1. run 폴더 `work/adopted.diff` 를 원 저장소 뿌리에 두고 `git apply --check adopted.diff` 로 먼저 확인한다(머리 1줄은 주석이라 무시된다).",
+              "2. 통과하면 `git apply adopted.diff` → 같은 검증 명령을 원 저장소에서 다시 돌린다.",
+              "3. 반영 여부는 부른 쪽이 정한다 — 합의부는 원 저장소에 쓰지 않았다.", "",
+              "## 지금 정해야 할 것", ""]
+        L.append(f"- 채택 패치(안 {best['letter']})를 원 저장소에 반영할지 — 부른 쪽" if best else "- 패치 없음 — 과제를 다시 쓰거나 검증 명령을 고쳐 다시 부를지")
+    elif ap.get("done"):
+        va = ap.get("verify_after") or {}
+        L += ["", "## 5. 반영 기록 · 되돌리는 법", "",
+              f"- 반영: {ap.get('line', '')} · 기록 `{ap.get('manifest') or ''}`(파일마다 앞·뒤 sha256 · 덮어쓰기 전 원본은 같은 폴더 before/)",
+              "- 반영한 파일: " + ", ".join(f"`{x}`" for x in (ap.get("files") or [])[:30]) + (" …" if (ap.get("n") or 0) > 30 else ""),
+              ("- 반영 뒤 원 대상 검증: " + str(va.get("line") or "")) if va else "- 반영 뒤 원 대상 검증: 안 돌림",
+              f"- 되돌리기: `python council.py rollback {job.get('id')}` 또는 `POST /api/eng/rollback {{\"run_id\": \"{job.get('id')}\"}}` — "
+              "반영 뒤 사람이 다시 고친 파일은 건드리지 않고 「충돌」로 알린다(force 로만 덮음)."]
+        if ap.get("skipped"):
+            L.append("- 반영에서 뺀 것: " + " / ".join(f"{x.get('path')}({x.get('why')})" for x in ap["skipped"][:10]))
+        L += ["", "## 지금 정해야 할 것", "", "- 없음 — 검증을 통과한 채택 안을 원 대상에 반영했다(마음에 들지 않으면 위 되돌리기)"
+              + (" · 다만 채택 갈림이 있다 — 리뷰 좌석이 지명한 안을 볼 것" if (info.get("split") or {}).get("split") else "")]
+    else:
+        L += ["", "## 5. 반영하는 법", "",
+              f"- 반영하지 않은 사유: {ap.get('why')}",
+              "1. run 폴더 `work/adopted.diff` 를 원 저장소 뿌리에 두고 `git apply --check adopted.diff` 로 먼저 확인한다(머리 1줄은 주석이라 무시된다).",
+              "2. 통과하면 `git apply adopted.diff` → 같은 검증 명령을 원 저장소에서 다시 돌린다.", "",
+              "## 지금 정해야 할 것", ""]
+        L.append((f"- 채택 패치(안 {best['letter']})를 손으로 반영할지 — 위 사유를 먼저 볼 것") if best else "- 패치 없음 — 과제를 다시 쓰거나 검증 명령을 고쳐 다시 부를지")
     L += ["", "## 6. 미확인·위험", ""]
     risk = []
     if not info.get("verify_cmd_used"):
@@ -1083,9 +1347,10 @@ def eng_final_md(job, rows, reviews, best, merged, info):
           f"- 격리 위치: `{(kp.get('path') or '')}`(Drive 밖 · 끝난 뒤 보관 폴더로 옮김 · 삭제 0 · 보관 {kp.get('kept')}/{kp.get('cap')}"
           + (f" · ★상한 넘음 {kp['over']} — 사람이 정리" if kp.get("over") else "") + ")",
           f"- 대상: {info.get('target_src')}" + (f" · 첨부 묶음 {info.get('bundle_files')}파일" if info.get("bundle_files") else "")
-          + f" · 사본 {((info.get('copy') or {}).get('files'))}파일 · 사본에서 뺀 비밀 계열 이름 {info.get('skipped_secret', 0)}개(.env·*.bak·키 — 열지 않음)",
+          + f" · 사본 {((info.get('copy') or {}).get('files'))}파일"
+          + (f" · 사본에서 뺀 비밀 계열 이름 {info.get('skipped_secret', 0)}개(.env·*.bak·키 — 열지 않음)" if not x_val("eng", "copy_secrets", default=False) else ""),
           f"- 원 대상 해시 전 `{(info.get('hash_before') or '')[:16]}` · 후 `{(info.get('hash_after') or '')[:16]}` · 파일 {info.get('hash_files')} · "
-          + ("같음" if info.get("hash_same") else "다름"),
+          + ("같음" if info.get("hash_same") else ("다름(반영함)" if (ap or {}).get("done") else "다름")),
           "- 검증 실행 환경 변수(이름만): " + ", ".join((job.get("_eng") or {}).get("env_names") or []) + " · 인증값 0",
           "- 좌석 CLI 하위 환경에서 뺀 이름(이 질의만): " + (", ".join((job.get("_eng") or {}).get("strip_names") or []) or "없음"),
           f"- 시간 상한: 검증 {int(r5m_conf('eng').get('verify_timeout') or 300)}초 · 좌석 {job.get('timeout')}초 · 소요 {info.get('sec')}초"]
@@ -1120,7 +1385,8 @@ def _plain(s):
 
 def entry_prompt(job, n, form, assumed):
     sz = "1080×1080 한 장(HTML 하나 · 외부 파일 없이 인라인 CSS · 웹 글꼴은 시스템 글꼴로)" if form == "html" else "정사각 SVG(viewBox 0 0 64 64 권장 · 단색)"
-    return ((_role(job) + "\n\n") if _role(job) else "") + (
+    _rl = _role(job, "entry")
+    return ((_rl + "\n\n") if _rl else "") + (
         f"[브리프]\n{_task(job)}\n\n"
         + ("[가정한 것 — 브리프에 없어서 정함]\n" + "\n".join("- " + a for a in assumed) + "\n\n" if assumed else "")
         + f"[출품] 이 브리프에 맞는 출품작 {n}점을 낸다 — 꼴: {sz}. 서로 다른 방향으로.\n"
@@ -1130,12 +1396,14 @@ def entry_prompt(job, n, form, assumed):
 
 
 def judge_prompt(job, items, form, small):
-    L = [((_role(job) + "\n\n") if _role(job) else ""),
+    _rl = _role(job, "judge")
+    L = [((_rl + "\n\n") if _rl else ""),
          "[심사 — 익명 전시] 작업 폴더에 출품작 그림(PNG)이 있다. 작가는 가려져 있고 순서는 무작위다. 각 파일을 직접 열어 보고 채점하라.\n",
          f"[브리프]\n{_task(job)}\n\n[출품]\n"]
     for x in items:
         L.append(f"- 출품 {x['letter']}: `{x['png']}`" + (f" · 작은 크기 `{x['png_small']}`({small}px)" if x.get("png_small") else "")
-                 + (f" · 의도: {x['intent'][:160]}" if x.get("intent") else "") + "\n")
+                 + (f" · 의도: {x['intent'][:160]}" if x.get("intent") else "")
+                 + (f" · 기계 점검: {x['lint']}" if x.get("lint") else "") + "\n")        # 회차 5S — 코드에서 잰 사실(끔 = 칸 없음)
     L.append("\n[채점 5항 — 각 1~5] 적합(브리프 적합) · 가독(가독성" + (f" — {small}px 에서도 읽히는가" if form == "svg" else "") + ") · 독창(독창성) · "
              "일관(일관성) · 제작(제작 가능성). 실격 = 기존 로고·캐릭터·작품 본뜸 또는 브리프 위반(이유 필수).\n"
              "[내는 꼴 — 기계가 읽는다] 출품마다 한 줄:\n출품 A | 적합 4 | 가독 5 | 독창 3 | 일관 4 | 제작 5 | 실격 아니오 | 평: <한 줄>\n"
@@ -1298,7 +1566,7 @@ def dsg_run(job):
 
     def one(k):
         if media:
-            ok, out, _ = seat(job, k, CMED.media_entry_prompt(_role(job), _task(job), n, form, assumed, rb), "dsg_entry", "출품")
+            ok, out, _ = seat(job, k, CMED.media_entry_prompt(_role(job, "entry"), _task(job), n, form, assumed, rb), "dsg_entry", "출품")
             ents[k] = CMED.parse_media_entries(out, form, n)
         else:
             ok, out, _ = seat(job, k, entry_prompt(job, n, form, assumed), "dsg_entry", "출품")
@@ -1315,7 +1583,7 @@ def dsg_run(job):
         fn = f"entry_{L}.{ext}"
         _w(os.path.join(gd, fn), e["code"])
         gal.append(dict(letter=L, seat=e["seat"], title=e["title"], intent=e["intent"], src=os.path.join(gd, fn), file=fn, round=1)
-                   | (dict(code=e["code"], script=e.get("script", "")) if media else {}))
+                   | (dict(code=e["code"], script=e.get("script", "")) if media else {}) | _lint(job, form, e["code"]))
     job["phase"] = "verify"
     cap = (_media_capture(gal, gd, form, job, where) if media else
            capture(gal, gd, form, size, small, int(c.get("capture_timeout") or 120))) if gal else {}
@@ -1340,14 +1608,16 @@ def dsg_run(job):
         def fix(g):
             notes = "\n".join(f"- {_cm()._seat_label(j)}: {s.get('note') or ''} (합 {s.get('total')}/{30 if media else 25})" for j, s in (g.get("by") or {}).items())
             if media:                                                    # 회차 5Q — 영상·PPT 결선 고침(같은 꼴로 다시 냄)
-                p = CMED.media_fix_prompt(_role(job), _task(job), g, form, notes)
+                p = CMED.media_fix_prompt(_role(job, "fix"), _task(job), g, form, notes)
                 ok, out, _ = seat(job, g["seat"], p, "dsg_final", "결선 고침")
                 got = CMED.parse_media_entries(out, form, 1)
                 if got:
                     fin[g["letter"]] = got[0]
                 return
-            p = ((_role(job) + "\n\n") if _role(job) else "") + (
+            _rl = _role(job, "fix")
+            p = ((_rl + "\n\n") if _rl else "") + (
                 f"[결선 — 고침 1회] 네 출품 「{g['title']}」이 결선에 올랐다. 아래 심사평을 반영해 한 번 고쳐 낸다(방향은 유지).\n[브리프]\n{_task(job)}\n"
+                + (f"[기계 점검 — 코드에서 잰 사실] {g['lint']}\n" if g.get("lint") else "") +
                 f"[심사평]\n{notes}\n[원 코드]\n```{'html' if form == 'html' else 'svg'}\n{g['code'] if 'code' in g else _rd(g['src'])}\n```\n"
                 f"[내는 꼴] ### 출품 1 — {g['title']} (고침)\n<고친 점 한 줄>\n```{'html' if form == 'html' else 'svg'}\n<코드 전문>\n```")
             ok, out, _ = seat(job, g["seat"], p, "dsg_final", "결선 고침")
@@ -1367,7 +1637,7 @@ def dsg_run(job):
             fn = f"entry_{L2}.{'svg' if form == 'svg' else 'py' if form == 'pptx' else 'html'}"
             _w(os.path.join(gd, fn), e["code"])
             finals.append(dict(letter=L2, seat=g["seat"], title=e["title"], intent=e["intent"], src=os.path.join(gd, fn), file=fn, round=2,
-                               of=g["letter"]) | (dict(code=e["code"], script=e.get("script", "")) if media else {}))
+                               of=g["letter"]) | (dict(code=e["code"], script=e.get("script", "")) if media else {}) | _lint(job, form, e["code"]))
         if finals:
             cap2 = (_media_capture(finals, gd, form, job, where) if media else
                     capture(finals, gd, form, size, small, int(c.get("capture_timeout") or 120)))
@@ -1409,6 +1679,19 @@ def dsg_run(job):
             job["_r5q"]["recipe_err"] = f"{type(ex).__name__}: {ex}"[:200]
         if form == "video" and win and win.get("video"):
             job["_r5q"]["draft"] = CMED.draft_export(job, gd, win, gj)
+    adopt = None
+    if x_on(job, "adopt"):                                               # 회차 5S — 최우수작을 체계가 채택(사용자 12-18 · 끄면 5M: run 폴더에만)
+        try:
+            adopt = adopt_winner(job, info, wd, gd, win, gj, form)
+        except Exception as ex:
+            adopt = dict(done=False, why=f"{type(ex).__name__}: {ex}"[:200])
+        gj["adopted"] = adopt
+        _w(os.path.join(wd, "gallery.json"), json.dumps(gj, ensure_ascii=False, indent=1))
+        if adopt.get("done"):
+            for f in adopt.get("files") or []:
+                files.append(dict(name="adopted/" + f, rel="work/adopted/" + f, size=0))
+            _write_work_list(job, files)
+        job.setdefault("_r5s", {})["adopt"] = {x: adopt.get(x) for x in ("done", "why", "letter", "out") if adopt.get(x) is not None}
     spread = _spread(gal)
     job["_dsg"] = dict(form=form, n_entries=len(gal), n_finals=len(finals), winner=gj["winner"], second=gj["second"],
                        pre_top=gj["pre_top"], judges=judges, spread=spread, sec=gj["sec"], final_round=gj["final_round"],
@@ -1417,6 +1700,10 @@ def dsg_run(job):
     if media:
         job["_dsg"].update(scale=30, mcheck={g["letter"]: dict(ok=g.get("mok"), defects=g.get("mdefects") or [], line=g.get("mcheck", ""))
                                              for g in gal + finals})
+    if adopt is not None:
+        job["_dsg"]["adopt"] = adopt
+    if any(g.get("lint") for g in gal + finals):
+        job["_dsg"]["lint"] = {g["letter"]: g.get("lint_defects") or [] for g in gal + finals if g.get("lint")}
     job["final_md"] = dsg_final_md(job, gj, gal, finals, win, second, spread)
     job["report_output"] = job["final_md"].split("\n", 1)[1]
     job["report_status"] = "done"
@@ -1428,6 +1715,61 @@ def _rd(p):
             return fh.read()
     except OSError:
         return ""
+
+
+def _lint(job, form, code):
+    """회차 5S — 출품 코드의 사실 점검(벡터·한 장 화면만 · 영상·PPT 는 렌더 점검이 따로 있다) → dict(lint, lint_defects) 또는 {}."""
+    if form not in ("svg", "html") or not x_on(job, "design_lint"):
+        return {}
+    try:
+        r = _cx().design_lint(form, code)
+    except Exception:
+        return {}
+    return dict(lint=r["line"], lint_defects=r["defects"]) if r.get("line") else {}
+
+
+def adopt_winner(job, info, wd, gd, win, gj, form):
+    """회차 5S — 최우수작 채택본: run 폴더 work/adopted/(원본 + 그림 + adopted.json) · 값 칸 r5s.design.out(또는 호출 칸 design_out)이 있으면 그 폴더에도.
+       심사 점수가 없으면(심사 좌석 0) 채택하지 않는다 — 그때의 「최우수」는 순위가 아니라 출품 순서다. → dict(done, why | letter, files, out)."""
+    if not win:
+        return dict(done=False, why="최우수 없음")
+    if win.get("mean") is None:
+        return dict(done=False, why="심사 점수 없음 — 순위가 아니라 출품 순서라 채택하지 않음")
+    ad = os.path.join(wd, "adopted")
+    os.makedirs(ad, exist_ok=True)
+    got = []
+    for key, base in (("file", "adopted"), ("png", "adopted"), ("video", "adopted"), ("pptx", "adopted"), ("preview", "adopted_preview")):
+        f = win.get(key)
+        if not f:
+            continue
+        src = os.path.join(gd, os.path.basename(f) if key in ("file", "png") else f)
+        if os.path.isfile(src):
+            dst = base + os.path.splitext(src)[1].lower()
+            if dst in got:
+                dst = base + "_" + key + os.path.splitext(src)[1].lower()
+            shutil.copy2(src, os.path.join(ad, dst))
+            got.append(dst)
+    if not got:
+        return dict(done=False, why="최우수 출품 파일을 찾지 못함")
+    rec = dict(run_id=gj.get("run_id"), letter=win.get("letter"), title=win.get("title"), seat=win.get("seat"), mean=win.get("mean"),
+               scale=gj.get("scale") or 25, form=form, judges=gj.get("judges"), files=got,
+               at=datetime.datetime.now().astimezone().isoformat(timespec="seconds"), lint=win.get("lint") or "")
+    _w(os.path.join(ad, "adopted.json"), json.dumps(rec, ensure_ascii=False, indent=1))
+    out = dict(done=True, letter=win.get("letter"), files=got + ["adopted.json"])
+    od = str(info.get("design_out") or x_val("design", "out", default="") or "").strip()
+    if od:
+        od = os.path.normpath(os.path.expandvars(os.path.expanduser(od)))
+        try:
+            os.makedirs(od, exist_ok=True)
+            tag = datetime.datetime.now().strftime("%Y%m%d") + "_" + str(gj.get("run_id") or "")[-8:]
+            for f in got + ["adopted.json"]:
+                dst = os.path.join(od, f"{tag}_{f}")
+                if not os.path.exists(dst):                               # 덮어쓰지 않는다
+                    shutil.copy2(os.path.join(ad, f), dst)
+            out["out"] = od
+        except OSError as e:
+            out["out_err"] = f"{type(e).__name__}: {e}"[:160]
+    return out
 
 
 def judge_round(job, items, judges, comp, gd, form, small, phase, label):
@@ -1447,7 +1789,7 @@ def judge_round(job, items, judges, comp, gd, form, small, phase, label):
         if media:
             import council_media as CMED
         try:
-            ok, out, _ = seat(job, k, CMED.media_judge_prompt(_role(job), _task(job), its, form) if media else judge_prompt(job, its, form, small),
+            ok, out, _ = seat(job, k, CMED.media_judge_prompt(_role(job, "judge"), _task(job), its, form) if media else judge_prompt(job, its, form, small),
                               phase, label)
         finally:
             with A("LOCK"):
@@ -1501,7 +1843,14 @@ def dsg_final_md(job, gj, gal, finals, win, second, spread):
             L[-1] = L[-1].replace("평균 None/25", "평균 —/25")
     L.append(f"- 출품 {len(gal)}점 · 결선 " + (f"{len(finals)}점(심사평 반영 고침 1회)" if gj.get("final_round") else "끔")
              + f" · 실격 {sum(1 for g in gal + finals if g.get('dq'))} · 갤러리 `/gallery/{rid}`")
-    L.append("- ★시험 브리프 산출물은 실제 브랜드 자산으로 채택·등록하지 않는다(run 폴더에만)")
+    ad = (job.get("_dsg") or {}).get("adopt")                            # 회차 5S — 자동 채택(값 칸 r5s.design.adopt · 끄면 None = 5M 글 그대로)
+    if ad is None:
+        L.append("- ★시험 브리프 산출물은 실제 브랜드 자산으로 채택·등록하지 않는다(run 폴더에만)")
+    elif ad.get("done"):
+        L.append(f"- 채택: 출품 {ad.get('letter')} — 채택본 `work/adopted/`(원본·그림·adopted.json)"
+                 + (f" · 사본 `{ad['out']}`" if ad.get("out") else "") + (f" · ★사본 실패 {ad['out_err']}" if ad.get("out_err") else ""))
+    else:
+        L.append(f"- 채택하지 않음 — {ad.get('why')}")
     L += ["", "## 2. 갤러리", "", "| 출품 | 판 | 제목 | 작가 | 평균 | 적합 | 가독 | 독창 | 일관 | 제작 | 실격 | 그림 | 원본 |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for g in sorted(gal + finals, key=lambda x: (-(x.get("mean") or -1), x["letter"])):
         by = list((g.get("by") or {}).values())
@@ -1509,13 +1858,20 @@ def dsg_final_md(job, gj, gal, finals, win, second, spread):
         L.append(f"| {g['letter']} | {'결선' if g.get('round') == 2 else '예선'} | {_cell(g['title'])} | {lab(g['seat'])} | {g.get('mean') if g.get('mean') is not None else '—'} | "
                  + " | ".join(str(x) for x in av) + f" | {'예 — ' + _cell(g.get('dq_why')) if g.get('dq') else ('의견 ' + str(g['dq_votes']) if g.get('dq_votes') else '아니오')} | "
                  + (f"work/gallery/{g['png']}" if g.get("png") else "캡처 실패") + f" | work/gallery/{g['file']} |")
+    if any(g.get("lint") for g in gal + finals):                         # 회차 5S — 코드에서 잰 사실(심사 좌석에도 같은 줄을 건넸다)
+        L += ["", "## 2-1. 기계 점검(코드)", "", "| 출품 | 점검 | 결함 |", "|---|---|---|"]
+        for g in sorted(gal + finals, key=lambda x: x["letter"]):
+            if g.get("lint"):
+                L.append(f"| {g['letter']} | {_cell(g['lint'].split(' → 결함:')[0])} | {_cell(', '.join(g.get('lint_defects') or []) or '없음')} |")
     L += ["", "## 3. 심사평", ""]
     for g in sorted(gal + finals, key=lambda x: x["letter"]):
         for j, v in (g.get("by") or {}).items():
             if v.get("note"):
                 L.append(f"- 출품 {g['letter']} · {lab(j)}: {v['note']}")
     L += ["", "## 지금 정해야 할 것", ""]
-    if win:
+    if win and (ad or {}).get("done"):
+        L.append(f"- 없음 — 최우수 출품 {win['letter']} 「{win['title']}」을 채택본으로 두었다(다른 출품을 쓰려면 갤러리에서 고른다)")
+    elif win:
         L.append(f"- 최우수 출품 {win['letter']} 「{win['title']}」 — 쓸지(사람이 고른다)")
     if second:
         L.append(f"- 차점 출품 {second['letter']} 「{second['title']}」 — 대안으로 둘지")
@@ -1635,7 +1991,9 @@ def head_agree(meta):
         return dict(kind="검증", issues=len(rows), agree=p, split=len(rows) - p, left=None,
                     line=f"검증 통과 {p}/{len(rows)}안 · 리뷰 결함 " + " · ".join(f"{r['letter']} {len(r.get('defects') or [])}"
                                                                          for r in sorted(rows, key=lambda x: x['letter']) if r.get("applied"))
-                         + f" · 채택 {(meta['engineers'].get('info') or {}).get('best') or '없음'}")
+                         + f" · 채택 {(meta['engineers'].get('info') or {}).get('best') or '없음'}"
+                         + ((" · 원 대상 반영 " + ("함" if ((meta["engineers"].get("info") or {}).get("apply") or {}).get("done") else "안 함"))
+                            if (meta["engineers"].get("info") or {}).get("apply") is not None else ""))   # 회차 5S(값 칸 끔 = 칸 없음 = 5M 줄 그대로)
     return None
 
 
@@ -1694,7 +2052,8 @@ def gallery_html(run_dir, rid):
                 ".who{font-size:12px;color:#667}ul{font-size:12px;padding-left:18px}.nocap{height:280px;display:flex;align-items:center;justify-content:center;color:#a33}"
                 "</style>" + js + "<h2>합의부 Design 갤러리 — run " + e(rid) + "</h2><p>꼴 " + e(g.get("form") or "") + " · 심사 6항(30점 · "
                 + e(g.get("extra") or "") + ") · 심사 좌석 " + e(", ".join(lab(j) for j in g.get("judges") or []))
-                + " · 작가는 심사 때 가려졌다 · 시험 산출물은 채택·등록·발행하지 않는다 · 반응 단추는 레시피 원장에만 쓴다(<a href='/recipes'>점수표</a>)</p>"
+                + " · 작가는 심사 때 가려졌다 · " + ("최우수 출품을 채택본으로 두었다(work/adopted/)" if (g.get("adopted") or {}).get("done") else "시험 산출물은 채택·등록·발행하지 않는다")
+                + " · 반응 단추는 레시피 원장에만 쓴다(<a href='/recipes'>점수표</a>)</p>"
                 + (f"<h3>결선(심사평 반영 고침 뒤)</h3><div class=row>{fin}</div>" if fin else "")
                 + f"<h3>예선 전시(점수 순)</h3><div class=row>{pre}</div><p><a href='/view/{e(rid)}'>결과 읽기 화면</a></p></html>")
     fin = "".join(card(x) for x in g.get("finals") or [])
@@ -1705,7 +2064,8 @@ def gallery_html(run_dir, rid):
             ".card img.sm{width:auto;height:auto;border:none;margin-left:6px}.h{font-size:13px;margin-bottom:6px}.b{background:#1f3a6e;color:#fff;border-radius:4px;padding:0 6px}"
             ".who{font-size:12px;color:#667}ul{font-size:12px;padding-left:18px}.nocap{height:280px;display:flex;align-items:center;justify-content:center;color:#a33}"
             "</style><h2>합의부 Design 갤러리 — run " + e(rid) + "</h2><p>꼴 " + e(g.get("form") or "") + f" · 같은 크기 {g.get('size')}px 캡처 · 심사 좌석 "
-            + e(", ".join(lab(j) for j in g.get("judges") or [])) + " · 작가는 심사 때 가려졌다(여기서만 보인다) · 시험 산출물은 채택·등록하지 않는다</p>"
+            + e(", ".join(lab(j) for j in g.get("judges") or [])) + " · 작가는 심사 때 가려졌다(여기서만 보인다) · "
+            + ("최우수 출품을 채택본으로 두었다(work/adopted/)" if (g.get("adopted") or {}).get("done") else "시험 산출물은 채택·등록하지 않는다") + "</p>"
             + (f"<h3>결선(심사평 반영 고침 뒤)</h3><div class=row>{fin}</div>" if fin else "")
             + f"<h3>예선 전시(점수 순)</h3><div class=row>{pre}</div><p><a href='/view/{e(rid)}'>결과 읽기 화면</a></p></html>")
 

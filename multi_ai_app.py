@@ -149,6 +149,7 @@ import council_legal as CL          # noqa: E402  회차 5N — Legal 모의재�
 import council_scores as CS         # noqa: E402  회차 5O — 좌석 성적표 · 편성 가중 · 사용량 인지 편성 · 잡음 폭(값 칸 · 끄면 무관)
 import council_models as CMOD       # noqa: E402  회차 5P — 좌석 모델 목록 현행화 · 출처 한 곳(비서 model_latest.json → models.yaml → 내장 표)
 import council_media as CMED        # noqa: E402  회차 5Q — 미디어 도구 점검 · 작업 기기 배치 · 영상·PPT 출품 · 레시피 원장(도구형 kind 아니면 무관)
+import council_expert as CX         # noqa: E402  회차 5S — 전문가 팩(experts.yaml) · 꼴별 기계 점검 · 출처 등급(언어모델 0 · 끄면 무관)
 
 
 # ------------------------------------------------------------------ 회차 5A — 볼트 위치 · 모델 목록 · Drive 사본
@@ -844,6 +845,11 @@ def _claude_tool_args(c):
             allowed += [f"mcp__{n}__*", f"mcp__{n}"]
     if write:                                # 작업 폴더 한정 쓰기 (cwd 기준 상대경로 규칙)
         allowed += list(CLAUDE_WRITE_TOOLS) + ["Bash(python:*)", "Bash(pip:*)", "Bash(mkdir:*)", "Bash(mv:*)"]
+        if c.get("_ws_exec"):
+            # 회차 5S(12-20 실사용 결함 ④) — Engineers 격리 사본에서는 Claude 좌석도 명령을 돌린다(npm·node·git·ffmpeg·blender …).
+            #   도구 이름만 쓰면 그 도구의 모든 명령이 허용된다. Windows 는 PowerShell 도구가 Bash 규칙과 따로라 둘 다 연다
+            #   (Claude Code 문서 permissions 「Match all uses of a tool」·「PowerShell」 — 2026-12-23 확인). 다른 좌석(Codex·agy)은 원래 열려 있다.
+            allowed += ["Bash", "PowerShell"]
     out = args + ["--allowedTools", ",".join(dict.fromkeys(allowed)), "--permission-mode", "dontAsk"]
     extra = [x.strip() for x in str(c.get("_disallow") or "").split(",") if x.strip()]   # 회차 5F(1-2) — 검증대장(가볍게)이 막는 도구(Agent 등)
     if not write or extra:
@@ -2451,6 +2457,115 @@ def call_engine(key, prompt, t, cfg, job=None):
     return ok2, out2
 
 
+# ------------------------------------------------------------------ 회차 5S — 좌석 밖 Claude 호출(종합·검증대장·사회자·서기)의 엔진
+# 12-20 실사용 결함 ③: 좌석은 한도·로그인 실패 때 다음 계정으로 넘어가지만(call_engine), 좌석 밖 호출(ask_claude 직접)은 그대로 실패해
+#   「종합 결론 없음」이 됐다. 여기서 ①이 질의·값 칸이 고른 종합 엔진(synth_engine — claude·codex·gemini)으로 보내고 ②Claude 가 한도·
+#   로그인·인증으로 실패하면 등록된 다음 Claude 계정으로 한 번 다시 ③그래도 안 되면 값 칸 fallback 차례의 다른 엔진으로 넘긴다.
+#   넘긴 사실은 결과 머리 경고와 meta(r5s.synth)에 남긴다. 좌석 호출(in_seat)과 5S 끔(r5s.enabled·MULTIAI_R5S)은 원 함수 그대로.
+def _synth_job():
+    jid = getattr(_CALL, "job_id", None) or getattr(_ctx(), "job_id", None)
+    return JOBS.get(jid) if jid else None
+
+
+def _job_thread(fn, jid):
+    """작업 스레드에 질의 id 를 달아 둔다 — 좌석 밖 호출이 어느 질의의 것인지(종합 엔진 고르기·경고 기록) 알 수 있게."""
+    def run(*a, **k):
+        _CALL.job_id = jid
+        try:
+            return fn(*a, **k)
+        finally:
+            _CALL.job_id = None
+    return run
+
+
+def _synth_note(job, line, **rec):
+    _log(f"[{(job or {}).get('id', '-')}] {line}")
+    if job is not None:
+        with LOCK:
+            job.setdefault("_r5s", {}).setdefault("synth", []).append(dict(rec, line=line))
+        CX.warn(job, line)
+
+
+def _synth_other(eng, q, t, c, job):
+    """다른 엔진으로 좌석 밖 호출 1회 — 그 엔진의 이 질의 설정(없으면 화면 설정)에 작업 폴더·첨부 폴더 칸만 옮긴다."""
+    cfg = dict(((job or {}).get("cfg") or {}).get(eng) or CFG.get(eng) or {})
+    for k in ("_ws", "_ws_write", "_attach_dir"):
+        if (c or {}).get(k):
+            cfg[k] = c[k]
+    if not ISO.on():
+        b = ISO.Budget.from_env()
+        if b is not None:
+            try:
+                b.charge("synth", 1, label=f"{eng} 좌석 밖(종합 엔진)")
+            except ISO.BudgetRefused:
+                pass
+    return ENGINE_DEFS[eng]["fn"](q, t, cfg)
+
+
+def _synth_route(fn):
+    def inner(q, t, c=None):
+        if getattr(_CALL, "in_seat", False) or not CX.master():
+            return fn(q, t, c)
+        job = _synth_job()
+        sc = CX.conf("synth")
+        at = datetime.datetime.now().strftime("%H:%M:%S")
+        first = CX.synth_engine(job)
+        if first != "claude" and first in ENGINE_DEFS:
+            ok, out = _synth_other(first, q, t, c, job)
+            if job is not None and not ((job.get("_r5s") or {}).get("synth_told")):
+                with LOCK:
+                    job.setdefault("_r5s", {})["synth_told"] = True
+                _synth_note(job, f"ⓘ 종합 엔진 — {ENGINE_DEFS[first]['label']}(종합·검증대장·사회자를 Claude 대신 맡음)", kind="pick", dst=first, at=at)
+            if ok or _stopped():
+                return ok, out
+            _synth_note(job, f"⚠ 종합 엔진 {ENGINE_DEFS[first]['label']} 실패 — Claude 로 다시 · {at}", kind="back", src=first, dst="claude", at=at)
+        ok, out = fn(q, t, c)
+        if ok or _stopped():
+            return ok, out
+        mm = call_meta()
+        hit = SWITCH_RE.search("\n".join([out or "", mm.get("quota") or ""] + list(mm.get("warnings") or [])))
+        if not hit:
+            return ok, out
+        reason = hit.group(0)
+        if CM._truthy(sc.get("switch_account", True)):                    # ② 등록된 다음 Claude 계정으로 한 번 다시(좌석과 같은 명부 seats.yaml)
+            env_name, accts = seat_accounts("claude")
+            cur = _current_account(env_name, accts)
+            names = [x for x, _ in accts]
+            i = names.index(cur) if cur in names else -1
+            nxt = names[i + 1] if 0 <= i < len(names) - 1 else ""
+            if nxt and env_name:
+                _CALL.acct_env = {env_name: (dict(accts)[nxt] or None)}
+                try:
+                    ok2, out2 = fn(q, t, c)
+                finally:
+                    _CALL.acct_env = None
+                _synth_note(job, f"⚠ 종합 계정 전환 — Claude {cur} → {nxt} · 이유 「{reason}」 · {at}" + ("" if ok2 else " · 전환 뒤에도 실패"),
+                            kind="account", src=cur, dst=nxt, why=reason, ok=bool(ok2), at=at)
+                if ok2 or _stopped():
+                    return ok2, out2
+                ok, out = ok2, (out2 or out)
+        for e in (sc.get("fallback") or []):                              # ③ 다른 엔진으로
+            e = str(e).strip().lower()
+            if e not in ENGINE_DEFS or e in ("claude", "pplx", first):
+                continue
+            try:
+                if not ENGINE_DEFS[e]["check"]():
+                    continue
+            except Exception:
+                continue
+            ok3, out3 = _synth_other(e, q, t, c, job)
+            _synth_note(job, f"⚠ 종합 엔진 전환 — Claude → {ENGINE_DEFS[e]['label']} · 이유 「{reason}」 · {at}" + ("" if ok3 else " · 실패"),
+                        kind="engine", src="claude", dst=e, why=reason, ok=bool(ok3), at=at)
+            if ok3 or _stopped():
+                return ok3, out3
+        return ok, out
+    inner.__wrapped__ = fn
+    return inner
+
+
+ask_claude = _synth_route(ask_claude)
+
+
 def settings_badge(k, c=None):
     c = c or CFG.get(k, {})
     if k == "claude":
@@ -3853,6 +3968,12 @@ def _after_answers(job):
 
 
 def _finish(job):
+    try:                                         # 회차 5S(12-20 ③) — 종합이 실패로 끝났으면 결과 머리에 사유 1줄(끔 = 아무것도 안 함)
+        if CX.master() and CM._truthy(CX.conf("synth").get("fail_head", True)) and job.get("report_status") == "error":
+            _why = next((x.strip() for x in str(job.get("report_output") or job.get("error") or "").splitlines() if x.strip()), "") or "사유 기록 없음"
+            CX.warn(job, "✗ 종합 실패 — " + _redact(_why)[:220] + " · 좌석 답은 그대로 있다(좌석별 답 · run 폴더)")
+    except Exception:
+        pass
     if job.get("kind_req"):                      # 회차 5L — 찾기 원장·미확인 · 결정문 점검 · 선례집(kind 없으면 건너뜀)
         try:
             CM.r5l_finish(job)
@@ -5025,7 +5146,10 @@ async function kindInfo(){
   const el=$('#kinfo');if(!KIND){el.textContent='';return}
   try{const d=await (await fetch('/api/kinds?kind='+KIND+'&depth='+KDEPTH)).json();
     const x=(d.kinds||[]).find(v=>v.kind===KIND)||{};
-    el.textContent=(x.desc||'')+' · '+(d.estimate||'');}catch(e){el.textContent='예상 — 읽기 실패';}
+    el.textContent=(x.desc||'')+' · '+(d.estimate||'');
+    if(d.r5s&&d.r5s.pseudo_default===false&&!window._r5sPz){window._r5sPz=1;const s=$('#k-lpz');   // 회차 5S — 가명화 기본값을 규약 값(끔)에 맞춘다(한 번만 · 그 뒤 고른 값 유지)
+      if(s){s.value='0';s.title='기본 끔 — 켜면 외부 좌석에는 가명본만 가고 복원표는 이 기기에 남는다';if(s.options[1])s.options[1].textContent='끔';}}
+  }catch(e){el.textContent='예상 — 읽기 실패';}
 }
 // 회차 5N — Legal 예상 1줄(첫 실행 — 계산값 · 서버 council_legal.estimate 와 같은 셈)
 function legalEstN(){const rep=+$('#k-lrep').value,ap=$('#k-linst').value==='appeal';
@@ -5317,6 +5441,7 @@ def api_ask():
     except ValueError as e:
         return jsonify(error=str(e)), 400
     _kprec = []
+    _r5s = {}
     if _kinfo.get("kind_used"):
         _krole = CK.kind_role(_kinfo["kind_used"])
         if _kinfo["kind_used"] == "decision" and CM.r5l_on(dict(mode=d.get("mode"), features=_features_arg(d)), "precedent"):
@@ -5330,6 +5455,11 @@ def api_ask():
                 _kprec = []
             if _kprec:
                 _krole = (_krole + "\n\n" + CK.precedent_block(_kprec)).strip()
+        if _kinfo["kind_used"] in ("research", "decision"):               # 회차 5S — 전문가 팩(질문 낱말·호출 칸 expert) · 끄면 빈 dict = 5R 지시문 그대로
+            _r5s = CX.prepare(d, _kinfo)
+            _xb = CX.block(_kinfo["kind_used"], _r5s.get("expert"), "seat") if _r5s else ""
+            if _xb:
+                _krole = (_krole + "\n\n" + _xb).strip()
         if _krole:
             d = dict(d, _kind_role=_krole)
     try:                                                                  # 회차 5M — engineers·design: 대상·첨부 묶음·검증 명령·출품 꼴(그 밖 = 빈 dict)
@@ -5337,6 +5467,14 @@ def api_ask():
         d, _r5n = CL.prepare(d, _kinfo)                                   # 회차 5N — legal: 가명화(외부 좌석에 보내기 전) · 편성(그 밖 = 빈 dict)
     except (ValueError, OSError) as e:
         return jsonify(error=f"{_kinfo.get('kind_used')} — {e}"), 400
+    if _kinfo.get("kind_used") in ("engineers", "design", "legal"):       # 회차 5S — 전문가 팩(분야 팩 + 대상 폴더 기술 묶음 · 꼴 + 세부 · 사건 꼴 + 법률 분야)
+        _r5s = CX.prepare(d, _kinfo, _r5m, _r5n)
+        if _r5s and (_r5n or {}).get("mode") == "review" and d.get("_kind_role"):   # Legal 서면 검토(M3·M7·M9 그대로) — 그 사건 꼴의 서면 기준 + 분야 점검을 역할 글 뒤에
+            _xb = CX.block("legal", _r5s.get("expert"), "brief")
+            if _xb:
+                d = dict(d, _kind_role=(str(d["_kind_role"]).rstrip() + "\n\n" + _xb).strip())
+        if (_r5n or {}).get("pz_default_off") and d.get("_kind_role"):                # 가명화하지 않은 서안(기본 끔) — 서면 검토 역할 글의 「서안의 가명 …」 문장을 싣지 않는다
+            d = dict(d, _kind_role=re.sub(r"[ \t]*서안의 가명\([^)\n]*\)은 그대로 쓰고 실제 이름을 추측하지 않는다\.", "", str(d["_kind_role"])))
     q = (d.get("question") or "").strip()
     # 회차 5B — 호출 계약 v1(docs/호출계약_v1.md): 선택 필드 mode·files·folder·caller·author_company·limits·gate_reports.
     #   새 필드를 보내지 않으면 종전과 똑같이 동작한다(mode = 체크 상태에 따라 M1/M2).
@@ -5423,6 +5561,9 @@ def api_ask():
         JOBS[job_id]["_r5m"] = _r5m
     if _r5n:
         CL.attach(JOBS[job_id], _r5n)
+    _so = CX.synth_opt(d) if CX.master() else ""                          # 회차 5S — 종합·검증대장·사회자를 맡을 엔진(호출 칸 synth_engine · 빈 값 = 값 칸 r5s.synth.engine = Claude)
+    if _r5s or _so:
+        JOBS[job_id]["_r5s"] = dict(_r5s, **({"synth_engine": _so} if _so else {}))
     JOBS[job_id]["opts"] = mx.get("opts") or {}                           # 회차 5E — 값 칸(rebut_start · report_effort · 시험 경로 replay)
     JOBS[job_id]["level"] = mx.get("level") or ""                         # 회차 5F — 검토 3단계(빈 값 = 규약 기본 = 심화 검토)
     JOBS[job_id]["level_src"] = "호출자" if mx.get("level") else "기본값"
@@ -5472,7 +5613,8 @@ def api_ask():
          + (f" · 수준 {CM.level_label(JOBS[job_id])}({JOBS[job_id]['level_src']})" if CM.level_of(JOBS[job_id]) else ""))
     _cew = CE.worker_of(JOBS[job_id]) or CL.worker_of(JOBS[job_id])     # 회차 5M·5N — engineers·design·legal 모의재판 전용 작업 스레드(그 밖 None = 지금 그대로)
     target = _cew or (CM.mode_worker if mx["mode"] in ("M3", "M9") else worker)
-    threading.Thread(target=target, args=(JOBS[job_id],) if (_cew or mx["mode"] in ("M3", "M9")) else (job_id,),
+    threading.Thread(target=(_job_thread(target, job_id) if CX.master() else target),    # 회차 5S — 스레드에 질의 id(좌석 밖 호출의 종합 엔진·경고 기록용)
+                     args=(JOBS[job_id],) if (_cew or mx["mode"] in ("M3", "M9")) else (job_id,),
                      daemon=True).start()
     _ul = ((JOBS[job_id].get("r5o") or {}).get("usage") or {}).get("line") or ""
     if _ul:                                                                    # 회차 5O — 부르기 전 응답에도 1줄(조정이 있을 때만 칸)
@@ -5626,7 +5768,9 @@ def _features_arg(d):
             or k in getattr(CM, "R5H_FEATURES", ()) or k in getattr(CM, "R5I_FEATURES", ()) or k in getattr(CM, "R5K_FEATURES", ())
             or k in getattr(CM, "R5L_FEATURES", ()) or k in getattr(CE, "R5M_FEATURES", ()) or k in getattr(CS, "R5O_FEATURES", ())
             or k in getattr(CMOD, "R5P_FEATURES", ())                     # 회차 5P — gemini_pin · date_table
-            or k in getattr(CMED, "R5Q_FEATURES", ())}                    # 회차 5Q — recipe_memory · placement
+            or k in getattr(CMED, "R5Q_FEATURES", ())                     # 회차 5Q — recipe_memory · placement
+            or (k in getattr(CX, "R5S_FEATURES", ())                       # 회차 5S — expert · apply · review_full · design_lint · source_tiers …
+                and not (k == "expert" and isinstance(v, str) and v.strip().lower() not in CX._ON + CX._OFF))}   # expert=<팩 이름>(글)은 몸통 칸으로 읽는다
 
 
 SEAT_CFG_FIELDS = {"claude": ("model", "effort"), "codex": ("model", "effort", "mode"),
@@ -5911,12 +6055,16 @@ def api_kinds():
     rows = CM.read_index(CFG)
     st = CK.kind_stats(rows)
     out = dict(kinds=CK.kind_list(kinds), stats=st, depths=[dict(v=k, ko=CK.DEPTH_KO[k]) for k in CK.DEPTHS],
-               table=CK.kind_table_md(kinds, st), src=kinds.get("_src", ""), guide=CK.KIND_TABLE_PLAIN,
+               table=CK.kind_table_md(kinds, st), src=kinds.get("_src", ""), guide=CK.kind_table_plain(),
                level_stats=CK.level_stats(rows))
     try:
         out["model_src"] = CMOD.source(vault_dir())["line"]               # 회차 5P(1-2) — 좌석 모델 판번을 어디서 읽었나 1줄
     except Exception as e:
         out["model_src"] = f"모델 출처 못 읽음({type(e).__name__})"
+    if CX.master():                                                       # 회차 5S — 화면이 기본값을 맞출 값(끄면 칸 없음)
+        out["r5s"] = dict(pseudo_default=bool(CX.val("legal", "pseudo_default", default=True)),
+                          apply=bool(CX.val("eng", "apply", "enabled", default=False)),
+                          expert=bool(CX.on({}, "expert")), synth_engine=str(CX.val("synth", "engine", default="") or ""))
     q = request.args.get("suggest")
     if q:
         out["suggest"] = CK.suggest(q)
@@ -6033,6 +6181,35 @@ def api_work(run_id, name):
     with open(p, "rb") as fh:
         return Response(fh.read(), mimetype="application/octet-stream",
                         headers={"Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(os.path.basename(p))})
+
+
+@app.get("/api/eng/applied")
+def api_eng_applied():
+    """회차 5S — Engineers 가 원 대상에 반영한 기록 목록(최근 먼저 · 읽기 전용) — run · 시각 · 상태(applied·rolled_back …) · 대상 · 파일 수."""
+    try:
+        rows = CE._ap().listing(CE.applied_root())
+    except Exception as e:
+        return jsonify(error=f"{type(e).__name__}: {e}"[:200]), 500
+    return jsonify(applied=rows, store=CE.applied_root(), on=bool(CX.val("eng", "apply", "enabled", default=False)))
+
+
+@app.post("/api/eng/rollback")
+def api_eng_rollback():
+    """회차 5S — 반영 되돌리기 {run_id, force} — 고친·뺀 파일은 반영 전 사본으로 되살리고 더한 파일은 보관 자리로 옮긴다(지우지 않음).
+       반영 뒤 사람이 다시 고친 파일은 건드리지 않고 conflicts 에 적는다(force=true 면 그 파일의 지금 내용을 보관 자리에 두고 되살림)."""
+    d = request.get_json(force=True, silent=True) or {}
+    rid = str(d.get("run_id") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", rid):
+        return jsonify(error="run_id 가 필요합니다"), 400
+    try:
+        out = CE.rollback(rid, force=bool(d.get("force")))
+    except Exception as e:
+        return jsonify(error=f"{type(e).__name__}: {e}"[:300]), 500
+    if not out.get("state") and not out.get("ok"):
+        return jsonify(dict(out, error=out.get("why") or "반영 기록 없음")), 404
+    _log(f"[5S] 반영 되돌림 run {rid} — {out.get('state')} · 되살린 파일 {out.get('restored')} · 충돌 {len(out.get('conflicts') or [])}"
+         + (" · force" if d.get("force") else ""))
+    return jsonify(out)
 
 
 @app.get("/gallery/<run_id>")

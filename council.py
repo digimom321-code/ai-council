@@ -11,6 +11,10 @@
   python council.py resolve <id> --issues 1,3 --status 채택 --why "원문 대조 일치" --track SPORTS-1   (회차 5C — 이견 판정)
   python council.py resolve <id> --issues 전부 --status 보류 --why "낡음"
   python council.py seats --report         (회차 5O — 좌석 성적표 → <볼트>/_state/council/seat_scorecard.md)
+  python council.py ask --kind engineers --target <폴더> --verify-cmd "python -m pytest -q" -q "…" --wait   (회차 5S — 대상·검증 명령 칸)
+  python council.py ask --kind research -q "…" --expert law_kr+maritime --synth-engine codex   (회차 5S — 전문가 팩 · 종합 엔진)
+  python council.py applied                (회차 5S — Engineers 가 원 대상에 반영한 기록)
+  python council.py rollback <id> [--force]   (회차 5S — 그 반영을 되돌림 · 지우지 않고 보관 자리로)
   python council.py stats [--since 2026-11-01]   (회차 5C — 측정 표 → <볼트>/_state/council/stats_<날짜>.md)
 
 단독 모드(기본): 앱 포트가 비어 있으면 창 없이 앱을 띄운 뒤 부른다
@@ -175,6 +179,18 @@ def cmd_ask(a):
         body["limits"] = lim
     if a.level:
         body["level"] = a.level                 # 회차 5F — 서버가 확인(모르는 값 = 400)
+    for arg, key in (("expert", "expert"), ("synth_engine", "synth_engine"), ("target", "target"), ("verify_cmd", "verify_cmd"),
+                     ("pack", "pack"), ("design_form", "design_form"), ("design_out", "design_out")):     # 회차 5S — 준 칸만(안 주면 몸통 그대로)
+        v = (getattr(a, arg, "") or "").strip()
+        if v:
+            body[key] = _abs(v) if key in ("target", "design_out") else v
+    if getattr(a, "features", ""):
+        ft = {}
+        for k, v in parse_kv(a.features).items():
+            lv = str(v).strip().lower()
+            ft[k] = True if lv in ("1", "true", "on", "yes", "켬") else False if lv in ("0", "false", "off", "no", "끔") else v
+        if ft:
+            body["features"] = ft
     if a.mode in ("M3", "M9"):
         if a.engines is None:
             body.pop("engines", None)           # 좌석은 규약(작성 회사 제외 2좌석)이 정한다
@@ -256,6 +272,40 @@ def cmd_resolve(a):
         return 1
     print(json.dumps(d, ensure_ascii=False))
     return 0
+
+
+def cmd_applied(a):
+    """회차 5S — Engineers 가 원 대상에 반영한 기록(최근 먼저)."""
+    ok, why = ensure_app()
+    if not ok:
+        print(f"[실패] 합의부 앱 — {why}", file=sys.stderr)
+        return 1
+    st, d = _http("GET", "/api/eng/applied")
+    if st != 200:
+        print(f"[실패] /api/eng/applied {st} — {d.get('error') or d}", file=sys.stderr)
+        return 1
+    rows = d.get("applied") or []
+    if getattr(a, "json", False):
+        print(json.dumps(d, ensure_ascii=False, indent=1))
+        return 0
+    print(f"반영 기록 {len(rows)}건 · 보관 자리 {d.get('store')}" + ("" if d.get("on") else " · (지금은 반영 끔)"))
+    for r in rows:
+        c = r.get("counts") or {}
+        print(f"  {r.get('run_id')}  {r.get('at')}  {r.get('state')}  더함 {c.get('A', 0)}·고침 {c.get('M', 0)}·뺌 {c.get('D', 0)}  {r.get('target')}")
+    return 0
+
+
+def cmd_rollback(a):
+    """회차 5S — 반영 되돌리기(지우지 않음 · 반영 뒤 사람이 고친 파일은 --force 없이는 그대로 둔다)."""
+    ok, why = ensure_app()
+    if not ok:
+        print(f"[실패] 합의부 앱 — {why}", file=sys.stderr)
+        return 1
+    st, d = _http("POST", "/api/eng/rollback", {"run_id": a.id, "force": bool(a.force)})
+    print(json.dumps(d, ensure_ascii=False, indent=1))
+    if st != 200:
+        return 1
+    return 0 if d.get("ok") else 2              # 2 = 일부만 되돌림(충돌 파일은 conflicts — --force 로 다시)
 
 
 def _kinds_mod():
@@ -370,8 +420,8 @@ def main(argv=None):
     p = sub.add_parser("ask", help="질의·검수 보내기")
     p.add_argument("--mode", default=None, type=str.upper, choices=[f"M{i}" for i in range(1, 10)],
                    help="모드(비우면 M1 · --kind 를 주면 종류 기본 모드)")
-    p.add_argument("--kind", default="", help="종류 — research(찾기) · decision(결정) · design(시안 공모 · 5M) · engineers(5M — 대상·검증 명령은 MCP·화면 칸으로) · legal(모의재판 · 5N — 칸은 --legal) · 비우면 직접 설정(--mode)")
-    p.add_argument("--legal", default="", help='(회차 5N · --kind legal) 칸 JSON — 예 {"form":"civil","side":"원고","repeats":3,"instance":"appeal"} · 비우면 민사·양쪽·반복 3·항소심·가명화 켬')
+    p.add_argument("--kind", default="", help="종류 — research(찾기) · decision(결정) · design(시안 공모 · 5M) · engineers(5M — 대상·검증 명령은 --target·--verify-cmd) · legal(모의재판 · 5N — 칸은 --legal) · 비우면 직접 설정(--mode)")
+    p.add_argument("--legal", default="", help='(회차 5N · --kind legal) 칸 JSON — 예 {"form":"civil","side":"원고","repeats":3,"instance":"appeal"} · 비우면 민사·양쪽·반복 3·항소심 · 가명화는 규약 값(회차 5S 기본 끔 — 켜려면 "pseudo":true)')
     p.add_argument("--kind-reason", default="", help="이 kind 를 고른 까닭 1줄(지난 기록에 남음)")
     p.add_argument("-q", "--question", default="")
     p.add_argument("--files", nargs="*", default=[])
@@ -389,9 +439,24 @@ def main(argv=None):
     p.add_argument("--timeout", type=int, default=1800)
     p.add_argument("--level", default="", help="검토 수준(회차 5F) — review(검토 · 빠른 판단) · deep(심화 검토 · 기본) · intensive(심층 검토 · 다회 토의)"
                                                " · 한국어 검토·심화·심층도 받음 · 비우면 기본(심화 검토)")
+    p.add_argument("--expert", default="", help="(회차 5S) 전문가 팩 — 예 law_kr · law_intl+maritime · coding · svg · civil(비우면 질문 낱말·종류 칸으로 고름 · experts.yaml)")
+    p.add_argument("--synth-engine", default="", help="(회차 5S) 종합·검증대장·사회자를 맡을 엔진 — claude·codex·gemini(비우면 규약 r5s.synth.engine → claude)")
+    p.add_argument("--target", default="", help="(회차 5M · engineers) 대상 폴더·파일(서버 기준 경로)")
+    p.add_argument("--verify-cmd", default="", help="(회차 5M · engineers) 검증 명령 — 비우면 기술 묶음 기본값(회차 5S)")
+    p.add_argument("--pack", default="", help="(engineers) 분야 팩 — coding·analysis·media·3d·sim")
+    p.add_argument("--design-form", default="", help="(design) 산출 꼴 — svg·html·video·pptx")
+    p.add_argument("--design-out", default="", help="(회차 5S · design) 최우수작 채택본을 더 둘 폴더(있는 파일은 덮지 않음)")
+    p.add_argument("--features", default="", help="이번 질의만 기능 켬·끔 — 예 apply=false,expert=off,review_full=on")
     p.add_argument("--wait", action="store_true")
     p.add_argument("--wait-max", type=int, default=3600)
     p.set_defaults(fn=cmd_ask)
+    p = sub.add_parser("applied", help="회차 5S — Engineers 가 원 대상에 반영한 기록(최근 먼저)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_applied)
+    p = sub.add_parser("rollback", help="회차 5S — 반영 되돌리기(반영 전 사본으로 되살림 · 지우지 않음)")
+    p.add_argument("id")
+    p.add_argument("--force", action="store_true", help="반영 뒤 사람이 다시 고친 파일도 되살린다(그 파일의 지금 내용은 보관 자리에 둔다)")
+    p.set_defaults(fn=cmd_rollback)
     p = sub.add_parser("status", help="진행 상태")
     p.add_argument("id")
     p.set_defaults(fn=cmd_status)

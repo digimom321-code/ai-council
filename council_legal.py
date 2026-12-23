@@ -604,7 +604,9 @@ def prepare(d, kinfo):
     elif inst in ("appeal", "항소심", "2"):
         feats["appeal"] = True
     pseudo = g.get("pseudo")
-    pseudo = True if pseudo in (None, "") else _truthy(pseudo)
+    _pz_dflt = _x_val("legal", "pseudo_default", default=True)            # 회차 5S — 가명화 기본값(사용자 12-18: 끔 · 값 칸 r5s.legal.pseudo_default · 5S 끔 = 5N 그대로 켬)
+    _pz_asked = pseudo not in (None, "")
+    pseudo = _truthy(_pz_dflt) if not _pz_asked else _truthy(pseudo)
     info = dict(kind=KIND, mode=mode, form=form, side=side, repeats=rep, pseudo=pseudo,
                 panel=str(g.get("panel") or c.get("panel") or "rotate"), unattended=_truthy(g.get("unattended")))
     if info["panel"] not in ("rotate", "allow"):
@@ -615,7 +617,9 @@ def prepare(d, kinfo):
     if feats:
         out["features"] = feats
     q = str(out.get("question") or "")
-    if not pseudo and not g.get("pseudo_off_reason"):
+    if not pseudo and not _truthy(_pz_dflt):
+        info["pz_default_off"] = True                                    # 회차 5S — 기본이 끔이면 이유를 묻지도 경고하지도 않는다(가명화는 pseudo=true 로 켠다)
+    elif not pseudo and not g.get("pseudo_off_reason"):
         info["pz_off_note"] = "가명화 끔 — 부른 쪽이 명시(이유 없음)"
     elif not pseudo:
         info["pz_off_note"] = "가명화 끔 — 부른 쪽 이유: " + str(g.get("pseudo_off_reason"))[:120]
@@ -785,14 +789,35 @@ def _side_ko(form, s):
     return a if s == "P" else b
 
 
-def _hdr(job):
+def _x_val(*path, default=None):
+    """회차 5S 값 칸(r5s) — 모듈이 없거나 전체 스위치가 꺼져 있으면 default(5N 동작 그대로)."""
+    try:
+        import council_expert
+        return council_expert.val(*path, default=default)
+    except Exception:
+        return default
+
+
+def _xb(job, stage):
+    """회차 5S — 이 사건 꼴·단계의 전문가 기준 + 법률 분야 점검(팩 없음·끔 = '')."""
+    try:
+        import council_expert
+        return council_expert.job_block(job, KIND, stage)
+    except Exception:
+        return ""
+
+
+def _hdr(job, stage=""):
     lg = job.get("_legal") or {}
     form = lg.get("form") or "civil"
+    xb = _xb(job, stage) if stage else ""
     return (f"[합의부 Legal — 모의재판 · {'민사' if form == 'civil' else '형사' if form == 'criminal' else '행정'}]\n"
-            "★서안의 가명(원고 A·피고 B·갑·을·가회사·〔주소1〕 등)은 그대로 쓴다 — 실제 이름을 추측하지 않는다.\n"
+            + ("" if lg.get("pz_default_off") else                         # 회차 5S — 가명화하지 않은 서안에는 가명 안내 줄을 싣지 않는다
+               "★서안의 가명(원고 A·피고 B·갑·을·가회사·〔주소1〕 등)은 그대로 쓴다 — 실제 이름을 추측하지 않는다.\n") +
             "★근거 꼬리표: 주장마다 「〔근거: 민법 제543조〕」·「〔근거: 대법원 2010. 11. 11. 선고 2010다26769 판결〕」 꼴. 확실하지 않은 판례·조문은 쓰지 말고 "
             "「〔근거: 없음 — 법리 주장〕」으로 적는다(기억으로 사건번호·조문 번호를 지어내지 않는다 — 서기가 기계로 대조해 통과 못 한 근거는 판결에서 지운다).\n"
-            "★서안에 없는 사실을 만들지 않는다 — 필요한 사실은 「입증 계획」·「석명 요청」으로 적는다.\n")
+            "★서안에 없는 사실을 만들지 않는다 — 필요한 사실은 「입증 계획」·「석명 요청」으로 적는다.\n"
+            + (xb + "\n" if xb else ""))
 
 
 def _q(job):
@@ -800,7 +825,7 @@ def _q(job):
 
 
 def issues_prompt(job):
-    return (_hdr(job) + "너는 이 사건 재판부의 재판장이다. 변론 전 쟁점 정리를 한다.\n"
+    return (_hdr(job, "issues") + "너는 이 사건 재판부의 재판장이다. 변론 전 쟁점 정리를 한다.\n"
             "1. 「## 쟁점표」 표 | 번호 | 쟁점 | 요건사실 | 증명책임(누가) | — 쟁점 3~7개 · 번호는 1부터.\n"
             "2. 「## 양쪽 확인 사항」 — 원고(검사)·피고(피고인) 각각에게 확인할 점 2~4개.\n결론·승패를 미리 말하지 않는다.\n\n[서안]\n" + _q(job))
 
@@ -808,7 +833,7 @@ def issues_prompt(job):
 def brief_prompt(job, cfg, side, rnd, issues_md, opp1="", mid=""):
     form = (job.get("_legal") or {}).get("form") or "civil"
     me, you = _side_ko(form, side), _side_ko(form, "D" if side == "P" else "P")
-    head = _hdr(job) + f"너는 이 사건 {me}의 소송대리인(형사면 검사 또는 변호인)이다. 네 편에 가장 유리하게, 그러나 사실을 지어내지 말고 쓴다.\n"
+    head = _hdr(job, "brief") + f"너는 이 사건 {me}의 소송대리인(형사면 검사 또는 변호인)이다. 네 편에 가장 유리하게, 그러나 사실을 지어내지 말고 쓴다.\n"
     if rnd == 1:
         body = ("[서면 공방 1회 — 주장]\n「## 주장 요지」(3~6줄) → 「## 쟁점별 주장」 표 | 쟁점 번호 | 주장 | 근거 꼬리표 | 증거 | → 「## 입증 계획」.\n")
         return head + body + f"\n[쟁점표 — 재판부]\n{issues_md}\n\n[서안]\n{_q(job)}"
@@ -819,7 +844,7 @@ def brief_prompt(job, cfg, side, rnd, issues_md, opp1="", mid=""):
 
 def mid_prompt(job, issues_md, b1p, b1d):
     form = (job.get("_legal") or {}).get("form") or "civil"
-    return (_hdr(job) + "너는 재판장이다. 양쪽 1회 서면을 읽고 변론 준비를 한다.\n"
+    return (_hdr(job, "mid") + "너는 재판장이다. 양쪽 1회 서면을 읽고 변론 준비를 한다.\n"
             "1. 「## 증명책임 표」 | 요건사실 | 누가 증명 | 낸 증거 | 다툼(있음/없음 + 한 줄) |\n"
             f"2. 「## 석명 사항」 — {_side_ko(form, 'P')}에게 · {_side_ko(form, 'D')}에게 각 1~3개(번호).\n"
             "3. 「## 양쪽의 가장 센 논증」 — 각 편 1줄씩(재판부가 본 가장 강한 논거).\n결론·승패를 말하지 않는다.\n\n"
@@ -833,7 +858,7 @@ CONCL_WORDS = {"civil": "원고 승 | 원고 일부 승 | 피고 승 | 각하", 
 def judge_prompt(job, temper, issues_md, mid, briefs, ledger_md, appeal_ctx=""):
     form = (job.get("_legal") or {}).get("form") or "civil"
     pa, pb = _side_ko(form, "P"), _side_ko(form, "D")
-    return (_hdr(job) + f"너는 이 사건 재판부의 판사다(성향: {temper}). 다른 판사와 상의하지 않고 혼자 판결한다.\n"
+    return (_hdr(job, "judge") + f"너는 이 사건 재판부의 판사다(성향: {temper}). 다른 판사와 상의하지 않고 혼자 판결한다.\n"
             "★판결 이유에는 아래 검증대장에서 「통과」한 조문·판례만 근거로 쓴다 — 통과 못 했거나 대장에 없는 사건번호·조문 번호는 쓰지 않는다(서기가 기계로 지운다).\n"
             "★승소 가능성·확률은 쓰지 않는다.\n"
             f"출력: 「## 주문」 → 「## 쟁점별 판단」 표 | 쟁점 번호 | 판단 | 이긴 쪽({pa}/{pb}) | 근거 | → 「## 이유」 → 맨 끝 한 줄 「결론: <{CONCL_WORDS[form]}>」.\n"
@@ -843,14 +868,14 @@ def judge_prompt(job, temper, issues_md, mid, briefs, ledger_md, appeal_ctx=""):
 
 def appeal_prompt(job, side, judgments_md):
     form = (job.get("_legal") or {}).get("form") or "civil"
-    return (_hdr(job) + f"너는 1심에서 진 {_side_ko(form, side)}의 대리인이다. 「## 항소이유」를 쓴다 — 1심 다수 의견의 사실인정·법리 잘못을 "
+    return (_hdr(job, "appeal") + f"너는 1심에서 진 {_side_ko(form, side)}의 대리인이다. 「## 항소이유」를 쓴다 — 1심 다수 의견의 사실인정·법리 잘못을 "
             "쟁점 번호별로 짚고 소수 의견이 있으면 활용한다. 새 사실을 지어내지 않는다.\n\n"
             f"[1심 판결들]\n{judgments_md[:24000]}\n\n[서안]\n{_q(job)}")
 
 
 def reply_prompt(job, side, appeal_md):
     form = (job.get("_legal") or {}).get("form") or "civil"
-    return (_hdr(job) + f"너는 피항소인 {_side_ko(form, side)}의 대리인이다. 아래 항소이유에 「## 답변」을 쓴다(쟁점 번호별).\n\n[항소이유]\n{appeal_md[:16000]}\n\n[서안]\n{_q(job)}")
+    return (_hdr(job, "reply") + f"너는 피항소인 {_side_ko(form, side)}의 대리인이다. 아래 항소이유에 「## 답변」을 쓴다(쟁점 번호별).\n\n[항소이유]\n{appeal_md[:16000]}\n\n[서안]\n{_q(job)}")
 
 
 def synth_prompt(job, digest):
@@ -858,7 +883,7 @@ def synth_prompt(job, digest):
     form = lg.get("form") or "civil"
     side = lg.get("side") or "both"
     who = (f"{_side_ko(form, side)} 편" if side in ("P", "D") else f"{_side_ko(form, 'P')}·{_side_ko(form, 'D')} 양쪽")
-    return (_hdr(job) + f"너는 서기다. 모의재판 기록 요약을 보고 {who}의 대응전략을 정리한다.\n"
+    return (_hdr(job, "synth") + f"너는 서기다. 모의재판 기록 요약을 보고 {who}의 대응전략을 정리한다.\n"
             "★「승소 가능성」·「이길 확률」·「승소율」 같은 말을 쓰지 않는다 — 모의재판 분포는 실제 승소 가능성이 아니다.\n"
             "★근거 꼬리표는 검증대장에서 통과한 것만 옮긴다.\n"
             + ("★모의재판 안에서 좌석이 지어낸 사실·절차(공소장 변경 · 예비적 청구·공소사실 추가 · 증인 신문 · 상대가 냈다고 가정한 증거 등)는 "
@@ -1376,7 +1401,7 @@ def final_md(job, issues, recs, cache, syn):
               f"`{lg.get('restore_path', '')}` · 외부 좌석에 나간 글 대조 {lg.get('sent_checked', 0)}회 · 막은 호출 {len(lg.get('blocked') or [])}\n"
               f"- 복원본 보기(이 서버 화면에서만): `/legal/restored/{job['id']}`")
     else:
-        pz = "- " + (lg.get("pz_off_note") or "가명화 끔")
+        pz = "- " + ("가명화하지 않음(기본값 — 켜려면 호출 칸 pseudo=true)" if lg.get("pz_default_off") else (lg.get("pz_off_note") or "가명화 끔"))
     head = ["# 최종보고서 — 합의부 Legal(모의재판)", ""]
     head += [f"> {w}" for w in warns] + ([""] if warns else [])
     body = [
@@ -1500,7 +1525,8 @@ def review_wrap(job, body):
     concl = _sec_of(body, "1. 결론") or _sec_of(body, "결론") or ""
     if not concl:
         concl = "\n".join(ln for ln in body.splitlines() if ln.strip() and not ln.startswith("#"))[:600]
-    pz = (f"- 가명 {lg.get('pz_n', 0)}개 · 복원표 = 로컬(Drive 밖) · 복원본 `/legal/restored/{job['id']}`" if lg.get("pseudo") else "- " + (lg.get("pz_off_note") or "가명화 끔"))
+    pz = (f"- 가명 {lg.get('pz_n', 0)}개 · 복원표 = 로컬(Drive 밖) · 복원본 `/legal/restored/{job['id']}`" if lg.get("pseudo") else
+          "- " + ("가명화하지 않음(기본값 — 켜려면 호출 칸 pseudo=true)" if lg.get("pz_default_off") else (lg.get("pz_off_note") or "가명화 끔")))
     return (f"> 합의부 Legal — 서면 검토({mode} {nm} 그대로 · 재판 없음)\n\n## 1. 결론\n\n{concl}\n\n## 2. 승패 분포\n\n- 해당 없음(서면 검토 — 모의재판을 돌리지 않음)\n\n"
             f"## 3. 검토 의견({mode} {nm} 원문 그대로)\n\n{body}\n\n## 부록 B. 가명화\n\n{pz}\n")
 

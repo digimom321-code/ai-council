@@ -379,7 +379,7 @@ def run_finish(job):
         if job.get("_r5q"):                            # 회차 5Q — 도구형 길(배치·작업자·레시피)을 탔을 때만 칸
             meta["r5q"] = json.loads(json.dumps(job["_r5q"], ensure_ascii=False, default=str))
         meta.update(r5j_meta(job))                     # 회차 5J — 첨부 좌석별 전달(orig·sent·mode) · 부분 전달 · 품질 우선 기본값
-        meta.update(r5g_meta(job)); meta.update(r5h_meta(job)); meta.update(r5i_meta(job)); meta.update(r5k_meta(job)); meta.update(r5l_meta(job)); meta.update(_r5m_meta(job)); meta.update(_r5o_meta(job)); meta.update(_r5p_meta(job))   # 회차 5M(engineers·design·릴레이 미룸 — 그 밖 빈 dict) · 회차 5H — 표적 토의·선택지·상한 전 닫음·종합 노력·보충 길이·M3 이유 칸                      # 회차 5G — 결론 칸 수렴(합의·갈림 확정) · 쟁점 id 바꿈 · 미확인 값 단정 · M3 검수 종합 · 가볍게 적용 규칙                      # 회차 5F — 수준 · 토의 바퀴·수렴 · 검증대장(가볍게) · 늦은 좌석 합류 · 첨부 대조 · 시각                      # 회차 5D — 켜진 기능 · 반박 · 늦은 좌석 · 근거 대조표 · 첨부 캐시 · 종합 모델·노력
+        meta.update(r5g_meta(job)); meta.update(r5h_meta(job)); meta.update(r5i_meta(job)); meta.update(r5k_meta(job)); meta.update(r5l_meta(job)); meta.update(_r5m_meta(job)); meta.update(_r5o_meta(job)); meta.update(_r5p_meta(job)); meta.update(_r5s_meta(job))   # 회차 5S(전문가 팩·반영·출처 등급 — 한 일이 없으면 빈 dict) · 회차 5M(engineers·design·릴레이 미룸 — 그 밖 빈 dict) · 회차 5H — 표적 토의·선택지·상한 전 닫음·종합 노력·보충 길이·M3 이유 칸                      # 회차 5G — 결론 칸 수렴(합의·갈림 확정) · 쟁점 id 바꿈 · 미확인 값 단정 · M3 검수 종합 · 가볍게 적용 규칙                      # 회차 5F — 수준 · 토의 바퀴·수렴 · 검증대장(가볍게) · 늦은 좌석 합류 · 첨부 대조 · 시각                      # 회차 5D — 켜진 기능 · 반박 · 늦은 좌석 · 근거 대조표 · 첨부 캐시 · 종합 모델·노력
         if job.get("post_5c"):
             meta["note"] = "M4~M8 — M2 경로에 역할 지시문을 넣어 돌림 · 전용 후처리 5C"
         write_atomic(os.path.join(d, "meta.json"), json.dumps(meta, ensure_ascii=False, indent=1))
@@ -943,6 +943,7 @@ def result_payload(job_id, job=None, cfg=None):
                 **_r5j_payload(job, meta),                                                                   # 회차 5J
                 **_r5i_payload(job, meta),                                                                   # 회차 5I
                 **_r5k_payload(d, meta, done),                                                               # 회차 5K
+                **({"r5s": meta["r5s"]} if meta.get("r5s") else {}),                                        # 회차 5S — 전문가 팩·반영·채택 갈림·종합 엔진(한 일이 없으면 칸 없음)
                 note="좌석 답은 단서다 — 확정은 호출 창이 원출처로 대조한다.")
 
 
@@ -1256,10 +1257,69 @@ def read_text(path):
         if ext == ".json":
             with open(path, encoding="utf-8") as fh:
                 d = json.load(fh)
-            return (d.get("translated_text") or d.get("body") or d.get("text") or "") if isinstance(d, dict) else "", ""
+            _t = (d.get("translated_text") or d.get("body") or d.get("text") or "") if isinstance(d, dict) else ""
+            if not _t and _r5s_attach("more_text"):         # 회차 5S — 번역 산출물 꼴이 아닌 JSON 은 원문 그대로(끔 = 종전: 빈 글)
+                return _read_any_text(path)
+            return _t, ""
+        if _r5s_attach("more_text"):                         # 회차 5S(12-20 ⑤) — 코드·svg·csv·yaml·html … 글 파일과 한글 hwpx(끔 = 종전: 지원하지 않는 형식)
+            if os.path.basename(path).lower().startswith(".env"):   # .env 계열 이름은 넓힌 글 읽기로도 읽지 않는다(.env.yaml 같은 이름 포함)
+                return "", "지원하지 않는 형식"
+            if ext == ".hwpx":
+                return _hwpx_text(path), ""
+            if ext in MORE_TEXT_EXT:
+                return _read_any_text(path)
     except Exception as e:
         return "", f"{type(e).__name__}: {e}"
     return "", "지원하지 않는 형식"
+
+
+# ---------- 회차 5S — 첨부 형식 넓히기(값 칸 r5s.attach · 끔 = 위 종전 길 그대로)
+MORE_TEXT_EXT = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".java", ".kt", ".kts", ".swift", ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".hpp",
+                 ".cs", ".rb", ".php", ".sh", ".bash", ".ps1", ".bat", ".cmd", ".sql", ".r", ".dart", ".lua", ".pl", ".html", ".htm", ".css",
+                 ".scss", ".svg", ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".csv", ".tsv", ".log", ".tex", ".bib", ".rst",
+                 ".srt", ".vtt", ".diff", ".patch", ".jsonl", ".gradle", ".properties")
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+
+
+def _r5s_attach(name):
+    try:
+        return bool(_truthy(_cx().val("attach", name, default=False)))
+    except Exception:
+        return False
+
+
+def _read_any_text(path):
+    """글 파일 → (글, 오류) — UTF-8(BOM 포함) 먼저, 안 되면 CP949(옛 한글 csv·txt), 그래도 안 되면 깨진 글자를 바꿔 읽는다. NUL 이 있으면 바이너리로 본다."""
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    if b"\x00" in raw[:4096]:
+        return "", "지원하지 않는 형식(바이너리)"
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            return raw.decode(enc), ""
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "replace"), ""
+
+
+def _hwpx_text(path):
+    """한글 hwpx(OWPML · zip) 본문 글 — Contents/section*.xml 의 문단(hp:p)·글(hp:t). 표·각주 글도 문서 순서대로 나온다(모양은 버림)."""
+    import html as _html
+    out = []
+    with zipfile.ZipFile(path) as z:
+        names = sorted((x for x in z.namelist() if re.match(r"(?i)^Contents/section\d+\.xml$", x)),
+                       key=lambda x: int(re.search(r"(\d+)", os.path.basename(x)).group(1)))
+        if not names:
+            raise ValueError("hwpx 본문(Contents/section*.xml) 없음")
+        for nm in names:
+            x = z.read(nm).decode("utf-8", "replace")
+            x = re.sub(r"<hp:lineBreak\s*/>", "\n", x)
+            x = re.sub(r"<hp:tab\b[^>]*/>", "\t", x)
+            x = re.sub(r"</hp:p>", "\n", x)
+            x = re.sub(r"<[^>]+>", "", x)
+            out.append(_html.unescape(x))
+    t = "\n".join(out)
+    return re.sub(r"\n{3,}", "\n\n", t).strip() + "\n"
 
 
 def hangul_ratio(s):
@@ -5710,6 +5770,8 @@ def attach_prepare(path, save_dir=None):
         info["bytes"] = os.path.getsize(path)
     except OSError:
         pass
+    if os.path.splitext(path)[1].lower() in IMAGE_EXT and _r5s_attach("images"):    # 회차 5S(12-20 ⑤) — 그림은 글로 풀지 않고 파일째 건넨다
+        return _attach_image(path, save_dir, info, t0)
     t, err = read_text(path)
     t = t or ""                                          # 질문 안 전문은 종전 read_text 그대로(바이트 같음) · 파일 사본만 제어문자 제거
     info.update(orig_chars=len(t), lines=t.count("\n") + (1 if t else 0))
@@ -5726,6 +5788,54 @@ def attach_prepare(path, save_dir=None):
             info["full_err"] = f"{type(e).__name__}: {e}"[:200]
     info["ms"] = round((time.time() - t0) * 1000, 1)
     return t, err, info
+
+
+def _attach_image(path, save_dir, info, t0):
+    """그림 첨부 → ("", 오류, 정보) — 사본을 <저장 폴더>/_attach/img_<sha16><확장자> 에 둔다(경로 ASCII · 좌석이 그 파일을 직접 연다)."""
+    import shutil
+    cap = 20.0
+    try:
+        cap = float(_cx().val("attach", "image_max_mb", default=20) or 20)
+    except Exception:
+        pass
+    if info.get("bytes", 0) > cap * 1048576:
+        info["ms"] = round((time.time() - t0) * 1000, 1)
+        return "", f"그림이 상한 {cap:g}MB 를 넘음", info
+    try:
+        info["sha16"] = _sha256(path)[:16]
+        fp = os.path.join(attach_dir(save_dir), f"img_{info['sha16']}{os.path.splitext(path)[1].lower()}")
+        if not (os.path.isfile(fp) and os.path.getsize(fp) == info.get("bytes", -1)):
+            os.makedirs(os.path.dirname(fp), exist_ok=True)
+            shutil.copyfile(path, fp)
+        info.update(full_path=fp, image=True)
+    except Exception as e:
+        info["ms"] = round((time.time() - t0) * 1000, 1)
+        return "", f"그림 사본 실패 — {type(e).__name__}: {e}"[:200], info
+    info["ms"] = round((time.time() - t0) * 1000, 1)
+    return "", "", info
+
+
+def _image_blocks(nm, info, seats):
+    """그림 첨부의 단계 사본·좌석 블록·좌석 칸 — 그림 보는 좌석(값 칸 r5s.attach.image_seats)은 파일 경로, 그 밖은 「받지 못함」."""
+    try:
+        vis = [str(x) for x in (_cx().val("attach", "image_seats", default=["claude", "codex", "gemini"]) or [])]
+    except Exception:
+        vis = ["claude", "codex", "gemini"]
+    kb = max(1, int(info.get("bytes", 0)) // 1024)
+    got = [k for k in seats if k in vis]
+    miss = [k for k in seats if k not in vis]
+    stage = (f"=== 첨부(그림): {nm} ===\n[그림 파일 {kb:,}KB — " + (", ".join(_seat_label(k) for k in got) or "없음") + " 좌석은 파일을 직접 열어 봤다"
+             + (" · " + ", ".join(_seat_label(k) for k in miss) + " 좌석은 받지 못했다(그 좌석의 그림 관련 주장은 근거 부족)" if miss else "") + "]")
+    blocks, st = {}, {}
+    for k in seats:
+        if k in vis:
+            blocks[k] = (f"=== 첨부(그림): {nm} ===\n[이 첨부는 글이 아니라 그림이다 — 아래 경로의 파일을 그림으로 직접 열어 보고 답한다. "
+                         f"열지 못했으면 「그림을 열지 못함」이라고 적고 그림 내용을 짐작하지 않는다]\n경로: {info['full_path']}")
+            st[k] = dict(mode="image_file", sent_chars=0)
+        else:
+            blocks[k] = (f"=== 첨부(그림): {nm} ===\n[이 좌석은 그림을 받지 못했다 — 그림 내용에 관한 주장은 하지 말고 「그림 못 봄」이라고 적는다]")
+            st[k] = dict(mode="image_none", sent_chars=0)
+    return stage, blocks, st
 
 
 def _seat_modes(seats):
@@ -5780,6 +5890,13 @@ def build_attach(files, mode, seats, use_cache=False, save_dir=None):
             info.update(chars=0, seats={})
             parts.append(f"=== 첨부: {nm} ===\n(읽지 못함 — {err})")
             infos.append(info)
+            continue
+        if info.get("image"):                           # 회차 5S — 그림: 좌석마다 「파일 경로」 또는 「받지 못함」 블록
+            stage, blocks, st = _image_blocks(nm, info, seats)
+            info.update(chars=0, seats=st, deliver="그림 파일(" + "·".join(_seat_label(k) for k, v in st.items() if v["mode"] == "image_file") + ")")
+            parts.append(stage)
+            infos.append(info)
+            subs.append((stage, blocks))
             continue
         n = len(t)
         if n <= imax:
@@ -5849,7 +5966,7 @@ def seat_prompt(job, key, prompt):
 def attach_seat_dir(job, key):
     """파일 전문 좌석에 줄 읽기 폴더(--add-dir) — 없으면 빈 값."""
     for x in job.get("attach_info") or []:
-        if ((x.get("seats") or {}).get(key) or {}).get("mode") == "full_file" and x.get("full_path"):
+        if ((x.get("seats") or {}).get(key) or {}).get("mode") in ("full_file", "image_file") and x.get("full_path"):   # image_file = 회차 5S 그림 첨부
             return os.path.dirname(x["full_path"])
     return ""
 
@@ -6948,6 +7065,7 @@ def _warn_lines(hd):
     """⑤ 경고 — 부분 전달 · 좌석 실패·늦음 · 미확인 단정 · 검증 상한 · 늦은 답 반영 여부(지금 있는 ⚠ 줄을 한 구획으로)."""
     meta, body = hd["meta"], hd["body"]
     W = list(meta.get("r5l_warns") or [])            # 회차 5L — 미확인 n건 · 사람 결정 필요 · 준비 중 안내(없으면 빈 목록)
+    W += list(meta.get("r5s_warns") or [])           # 회차 5S — 채택 갈림 · 반영·되돌림 · 출처 등급 · 종합 실패 사유(없으면 빈 목록)
     _ul = ((meta.get("r5o") or {}).get("usage") or {}).get("line") or ""   # 회차 5O — 「사용량 때문에 낮춤: 좌석·무엇」(조정 있을 때만)
     if _ul:
         W.insert(0, "⚠ " + _ul)
@@ -7011,7 +7129,10 @@ def head_struct(hd):
         sec = None
     lv = meta.get("level_ko") or LEVEL_KO.get(meta.get("level") or "", "")
     vline = " · ".join(x for x in (f"판정 {meta.get('verdict') or 'PENDING'}", f"{meta.get('mode', '')} {meta.get('mode_name') or ''}".strip(),
-                                    ((_ck().kind_def(meta["kind"]).get("name") or meta["kind"]) if meta.get("kind") else ""),   # 회차 5L — 종류(없으면 빈 글)
+                                    (((_ck().kind_def(meta["kind"]).get("name") or meta["kind"])
+                                      + (f"(팩 {((meta.get('r5s') or {}).get('expert') or {}).get('label')})"       # 회차 5S — 고른 전문가 팩(없으면 붙지 않음)
+                                         if ((meta.get("r5s") or {}).get("expert") or {}).get("label") else ""))
+                                     if meta.get("kind") else ""),   # 회차 5L — 종류(없으면 빈 글)
                                     lv, f"좌석 {ok_n}/{len(seats)} 성공" if seats else "", f"소요 {_sec_ko(sec)}" if sec else "") if x)
     _cl = conclusion_lines_whole if (meta.get("kind") and _r5m_cut_on()) else conclusion_lines   # 회차 5M(3-2) — 종류 질의만(kind 없으면 옛 꼴 그대로)
     concl, src = _cl(hd["body"], int(c.get("concl_lines") or 5), int(c.get("concl_chars") or 700))
@@ -7595,6 +7716,9 @@ def r5l_frame(job):
     if not fr:
         return ""
     out = fr.rstrip("\n") + "\n\n"
+    _xb = _r5s_block(job, k, "synth")                # 회차 5S — 전문가 팩의 종합 기준(Research·Decision · 끔·팩 없음 = 빈 글)
+    if _xb:
+        out += _xb + "\n\n"
     if k == "research":
         out += relay_note(job)
     if k == "decision" and job.get("_r5l_prec"):
@@ -7636,6 +7760,8 @@ def r5l_finish(job):
         if n_body or n_relay:
             out["warns"].insert(0, f"⚠ 미확인 {n_body}건 — 결과 「미확인」 절(시도 경로 포함)"
                                 + (f" · 릴레이로도 못 찾은 항목 {n_relay}" if n_relay else ""))
+        if done:
+            _r5s_sources(job, body)                 # 회차 5S — 결론 글 URL 의 출처 등급(기계 분류) 1줄 · 끔 = 아무것도 안 함
     if k == "decision":
         recs = {s: CK.parse_recommend(t) for s, t in _seat_texts(job).items()}
         dc = CK.decision_check(recs, body) if r5l_on(job, "decision_check") else {}
@@ -7676,6 +7802,48 @@ def r5l_finish(job):
             job["report_output"] = body
     job["_r5l_out"] = out
     return out
+
+
+# ---------- 회차 5S — 전문가 팩(council_expert.py) 고리: 모듈이 없거나 꺼져 있으면 모두 빈 값(5R 과 바이트 같음)
+def _cx():
+    import council_expert                      # 같은 폴더 · 표준 라이브러리만
+    return council_expert
+
+
+def _r5s_block(job, kind, stage):
+    try:
+        return _cx().job_block(job, kind, stage)
+    except Exception:
+        return ""
+
+
+def _r5s_meta(job):
+    try:
+        imgs = [x for x in job.get("attach_info") or [] if x.get("image")]
+        if imgs:                                         # 그림 첨부 — 어느 좌석이 못 받았는지 결과 머리에 1줄
+            miss = sorted({k for x in imgs for k, v in (x.get("seats") or {}).items() if v.get("mode") == "image_none"})
+            got = sorted({k for x in imgs for k, v in (x.get("seats") or {}).items() if v.get("mode") == "image_file"})
+            _cx().warn(job, (f"⚠ 그림 첨부 {len(imgs)}건 — " + ", ".join(_seat_label(k) for k in miss) + " 좌석은 받지 못함(그 좌석의 그림 관련 주장은 근거 부족)"
+                             if miss else f"ⓘ 그림 첨부 {len(imgs)}건 — ") + (" · " if miss else "")
+                       + (", ".join(_seat_label(k) for k in got) + " 좌석은 파일을 직접 엶" if got else "그림을 받은 좌석 없음"))
+        return _cx().meta(job)
+    except Exception:
+        return {}
+
+
+def _r5s_sources(job, body):
+    """Research — 종합 글의 URL 을 등급으로 갈라 결과 머리에 1줄(법령·조약·통계 팩인데 공식·1차 출처가 없으면 ⚠)."""
+    try:
+        CX = _cx()
+        if not CX.on(job, "source_tiers"):
+            return
+        line, _bad, st = CX.source_line(body, CX.job_pick(job))
+        if not line:
+            return
+        job.setdefault("_r5s", {})["sources"] = dict(total=st["total"], by={k: v for k, v in st["by"].items() if v}, warn=bool(_bad))
+        CX.warn(job, line)
+    except Exception:
+        pass
 
 
 def r5l_meta(job):
