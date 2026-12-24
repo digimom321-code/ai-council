@@ -3990,6 +3990,7 @@ def verify_light_prompt(job, question, texts, pre_rows, case_md, issues_md=""):
             "- 「🕘 옛 조문」·「⚠ 사건 날짜 당시」 항목은 문제 된 행위·처분이 언제인지와 부칙 경과규정을 보고 그 조문을 적용하는 것이 맞는지 판정.\n"
             "- 여러 좌석이 다르게 말한 것 · 한 좌석만 말한 것을 먼저 본다.\n"
             f"- 도구 호출은 모두 합쳐 {tool_cap}회 이내. 서브에이전트(Agent)는 쓰지 마라. 상한 안에 못 본 항목은 등급 「확인불가」 · 사유 「상한」.\n"
+            "- 학술 문헌 원문의 보유 여부·검증 상태는 ur(attach_check·voice_report)·urscope(discover) MCP 도구로 확인할 수 있다. 판정은 검증대장이 한다.\n"
             + (BUNDLE_TASK if r5k_on(job, "verify_bundle") else "") + CASE_URL_RULE.get(verify_case_url(job), "") +
             "등급: VERIFIED(원문으로 확인) / PARTIAL(존재는 확인, 내용 미확인 또는 일부 불일치) / REJECTED(부존재 또는 원문과 불일치) / "
             "확인불가(도구로 접근 실패·상한).\n"
