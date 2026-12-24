@@ -98,15 +98,15 @@ kinds:
     name: 합의부 Design
     status: ready
     desc: 디자인 공모 — 좌석마다 1~3점 출품(SVG·HTML · 회차 5Q 영상·PPT) → 익명 전시(작가 가림 · 무작위) → 같은 크기 캡처 → 심사 5항 + 실격 → 상위 2점 결선(심사평 반영 고침 1회) → 최우수·차점·심사평 · 갤러리
-    desc_r5s: 디자인 공모 — 좌석마다 1~3점 출품(SVG·HTML · 영상·PPT) → 익명 전시(작가 가림 · 무작위) → 같은 크기 캡처 + 코드 기계 점검 → 심사 5항 + 실격(꼴별 채점 기준) → 상위 2점 결선(심사평 반영 고침 1회) → 최우수 자동 채택(run 폴더 work/adopted/ · design_out 폴더) · 차점 · 심사평 · 갤러리
+    desc_r5s: 디자인 공모 — 좌석마다 1~3점 출품(SVG·HTML · 영상·PPT) → 익명 전시(작가 가림 · 무작위) → 같은 크기 캡처 + 코드 기계 점검 → 심사 5항 + 실격(꼴별 채점 기준) → 상위 2점 결선(심사평 반영 고침 1회) → 최우수 자동 채택(run 폴더 work/adopted/ · design_out 폴더) · 차점 · 심사평 · 갤러리 / 이미지·영상은 팀 제작도 함(design_mode=team — 좌석들이 기획 회의 → 감독 통합 → 컷 분담 → 생성(로컬 모델·Codex 그림 도구) → 교차 검수·고침 → 합성으로 하나를 함께 만듦)
     use_when: 아이콘·로고 초안 · 카드뉴스·포스터 한 장 · 화면 한 장 시안 · 짧은 홍보·카드뉴스 영상(음성·자막) · 발표 자료(PPT) 양식 — 여러 방향을 나란히 보고 사람이 고를 때
-    use_when_r5s: 아이콘·로고 초안 · 카드뉴스·포스터 한 장 · 화면 한 장 시안 · 짧은 홍보·카드뉴스 영상(음성·자막) · 발표 자료(PPT) 양식 — 여러 방향을 나란히 내고 심사로 최우수를 뽑을 때
+    use_when_r5s: 아이콘·로고 초안 · 카드뉴스·포스터 한 장 · 화면 한 장 시안 · 짧은 홍보·카드뉴스 영상(음성·자막) · 발표 자료(PPT) 양식 — 여러 방향을 나란히 내고 심사로 최우수를 뽑을 때 · 실제 그림·영상 하나를 여러 좌석이 나눠 맡아 완성할 때(팀 제작)
     not_when: 정해진 시안 하나를 다듬기(→ 혼자) · 화면 구조 결정(→ decision) · 실제 브랜드 자산 등록(합의부 산출은 시안일 뿐)
     mode: M2
     procedure: 브리프(되물음 1회 — MCP·무인이면 「가정한 것」 목록) → 출품(좌석당 1~3점) → 익명 전시(작가 가림 · 무작위 순서) → 같은 크기 캡처(Playwright+Edge) → 심사(그림 보는 다른 회사 좌석 · 적합·가독·독창·일관·제작 + 실격 = 본뜸·브리프 위반) → 상위 2점 결선(심사평 반영 고침 1회) → 최우수 1 · 차점 1 · 심사평
     depth_default: deep
     seats: [claude, codex, gemini, pplx]
-    inputs: question(브리프) · design_form(svg|html|video|pptx — 없으면 브리프 낱말로) · entries(좌석당 1~3 · 기본 2) · assumed(가정한 것 목록)
+    inputs: question(브리프) · design_form(svg|html|video|pptx|image — 없으면 브리프 낱말로) · design_mode(team|contest — image·video) · studio(aspect·shots·sec — 팀 제작) · entries(좌석당 1~3 · 기본 2) · assumed(가정한 것 목록)
     role: |
       [합의부 Design — 출품 지시] 브리프를 지키는 서로 다른 방향의 시안을 낸다.
       1. 기존 로고·캐릭터·작품·브랜드를 본뜨지 않는다(본뜸 = 실격).
@@ -114,7 +114,7 @@ kinds:
       3. 작게 줄여도 읽히는지 · 만들 수 있는지(코드로 그릴 수 있는지)를 지킨다.
     frame: ""
     verifiers: 같은 크기 캡처(Playwright+Edge) · 영상 = 장면 HTML 녹화 → 음성(edge-tts) → 받아쓰기(faster-whisper) 자막 → ffmpeg 합성 → 길이·해상도·오디오·빈 프레임·대본 일치 점검 · PPT = python-pptx → LibreOffice 쪽 그림 → 쪽 수·글상자 점검(회차 5Q) · 심사 5항(영상·PPT 는 + 움직임·리듬 / 양식 일관성·편집 가능성 = 6항 30점)(다른 회사 좌석 · 그림을 볼 수 있는 좌석만 — Perplexity 제외) · 실격 규칙(본뜸 지적 1건 · 위반은 심사 좌석 모두)
-    screen: 브리프 입력 + 산출 꼴(SVG · HTML) + 점수 · 결과는 갤러리(/gallery/<run_id>)
+    screen: 브리프 입력 + 산출 꼴(SVG · HTML · 이미지 · 영상) + 방식(팀 제작 · 공모) + 점수 · 결과는 갤러리(/gallery/<run_id>)
     cost: 심화 약 8~15분 · 좌석 호출 출품 4 + 심사 3 + 결선 고침 2 + 결선 심사 3
     fallback: ""
   legal:                  # 회차 5N(2026-12-11 — 보고 _state/ROUND5N_20261211.md) · 작업 스레드 council_legal.py

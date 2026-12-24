@@ -74,7 +74,8 @@ R5Q_FEATURES = ("recipe_memory", "placement")      # 호출자 features 로 이�
 TOOL_PACKS = ("media", "3d", "sim")                # Engineers 도구형 팩
 TOOL_FORMS = ("video", "pptx")                     # Design 도구형 꼴
 NEEDS = {"media": ["ffmpeg"], "3d": ["blender", "ffmpeg"], "sim": ["python"],
-         "video": ["ffmpeg", "playwright", "edge_tts", "whisper"], "pptx": ["soffice", "python_pptx"]}
+         "video": ["ffmpeg", "playwright", "edge_tts", "whisper"], "pptx": ["soffice", "python_pptx"],
+         "studio": ["comfyui", "ffmpeg"]}               # Design 팀 제작(council_studio) — ComfyUI 자리는 값 칸 studio.comfy.root
 
 
 def _truthy(v):
@@ -125,6 +126,10 @@ def _which_any(names, extra=()):
 def find_tool(name):
     la = os.environ.get("LOCALAPPDATA") or ""
     pf = os.environ.get("ProgramFiles") or r"C:\Program Files"
+    if name == "comfyui":
+        import council_studio
+        p = os.path.join(str(council_studio.conf()["comfy"].get("root") or ""), "main.py")
+        return p if os.path.isabs(p) and os.path.isfile(p) else ""
     if name == "ffmpeg":
         return _which_any(["ffmpeg"], [os.path.join(la, "Microsoft", "WinGet", "Links", "ffmpeg.exe")])
     if name == "ffprobe":
@@ -357,7 +362,7 @@ def tools_ok(need, d=None):
     """need(NEEDS 키) 의 도구가 이 기기에 다 있는가 → (ok, 없는 것)."""
     tl = (d or {}).get("tools") if isinstance(d, dict) else None
     if tl:                                              # 점검 기록이 있으면 그 판정(시험 통과)을 따른다 · 없으면 지금 찾기
-        miss = [n for n in NEEDS.get(need, []) if n != "python" and not (tl.get(n) or {}).get("ok")]
+        miss = [n for n in NEEDS.get(need, []) if n != "python" and not ((tl[n] or {}).get("ok") if n in tl else find_tool(n))]   # 기록에 없는 도구는 지금 찾기
     else:
         miss = [n for n in NEEDS.get(need, []) if n != "python" and not find_tool(n)]
     return (not miss), miss
@@ -697,6 +702,17 @@ elif v=="pipe":
     except Exception as ex:
         r=dict(err=(type(ex).__name__+": "+str(ex))[:300],mok=False,mdefects=["작업자 예외"])
     r["host"]=os.environ.get("COMPUTERNAME","");out(r)
+elif v=="studio":
+    sp=os.path.join(d,"worker_settings.json")
+    json.dump({"local_root":os.path.join(d,"_local"),"draft_dir":"","docs_mirror":"","vault":""},open(sp,"w",encoding="utf-8"))
+    os.environ["MULTIAI_SETTINGS"]=sp;os.environ["MULTIAI_LOCAL_HOME"]=os.path.join(d,"_local")
+    sys.path.insert(0,A["multiai"]);os.chdir(d)
+    try:
+        import council_studio as S
+        r=S.worker_main(json.load(open(os.path.join(d,"studio_req.json"),encoding="utf-8")),d)
+    except Exception as ex:
+        r=dict(ok=False,why=("작업자 예외 "+type(ex).__name__+": "+str(ex))[:300],results={},defects=["작업자 예외"])
+    out(r)
 '''
 
 

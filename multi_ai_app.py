@@ -4327,7 +4327,9 @@ footer{margin-top:60px;font-size:11.5px;color:var(--sub);
       <span id="keng">대상 <input id="k-target" size="34" placeholder="서버 경로(비우면 첨부 파일 · 빈 폴더)" title="고칠 저장소·폴더·파일 — 합의부는 사본만 고친다(원 저장소 쓰기 0)">
         검증 명령 <input id="k-vcmd" size="26" placeholder="예) python -m pytest -q" title="대상 뿌리에서 돈다 · 비우면 분야 팩 기본">
         <select id="k-pack" title="분야 팩"><option value="coding">코딩</option><option value="analysis">공학 분석</option><option value="media">영상</option></select></span>
-      <span id="kdsg">산출 꼴 <select id="k-form"><option value="">브리프대로</option><option value="svg">SVG(아이콘·로고)</option><option value="html">HTML(카드·화면 한 장)</option></select>
+      <span id="kdsg">산출 꼴 <select id="k-form"><option value="">브리프대로</option><option value="svg">SVG(아이콘·로고)</option><option value="html">HTML(카드·화면 한 장)</option><option value="image">이미지(생성)</option><option value="video">영상</option></select>
+        방식 <select id="k-dmode" title="팀 제작 = 좌석들이 기획·감독·컷 분담·검수를 나눠 맡아 이미지·영상 하나를 함께 만든다(이미지·영상만) · 공모 = 좌석마다 따로 출품해 겨룬다"><option value="">알아서</option><option value="team">팀 제작</option><option value="contest">공모</option></select>
+        비율 <select id="k-asp" title="팀 제작에서 쓴다"><option value="">알아서</option><option>1:1</option><option>9:16</option><option>16:9</option></select>
         출품 <select id="k-ent" title="좌석당 출품 수"><option>1</option><option selected>2</option><option>3</option></select> · 점수 = 심사 5항(25점)</span>
       <span id="klegal">편성 <select id="k-lform" title="편성 꼴"><option value="civil">민사(원고 vs 피고)</option><option value="criminal">형사(검사 vs 변호인)</option><option value="admin">행정(원고 vs 행정청)</option></select>
         우리 편 <select id="k-lside" title="부른 쪽 편 — 결론의 대응전략을 이 편 기준으로"><option value="양쪽">양쪽</option><option value="원고">원고·검사</option><option value="피고">피고·변호인</option></select>
@@ -4607,7 +4609,8 @@ async function go(){
   if(KIND){delete body0.verify;delete body0.reviewer;Object.assign(body0,{kind:KIND,kind_reason:'화면 — 사용자가 고름',level:KDEPTH});}   // 회차 5L
   if(KIND==='engineers'){const tg=$('#k-target').value.trim(),vc=$('#k-vcmd').value.trim();   // 회차 5M — 대상(경로 · 비우면 첨부) · 검증 명령 · 분야 팩
     if(tg)body0.target=tg;if(vc)body0.verify_cmd=vc;body0.pack=$('#k-pack').value;}
-  if(KIND==='design'){if($('#k-form').value)body0.design_form=$('#k-form').value;body0.entries=+$('#k-ent').value;}
+  if(KIND==='design'){if($('#k-form').value)body0.design_form=$('#k-form').value;body0.entries=+$('#k-ent').value;
+    if($('#k-dmode').value)body0.design_mode=$('#k-dmode').value;if($('#k-asp').value)body0.studio={aspect:$('#k-asp').value};}
   if(KIND==='legal'){body0.legal={form:$('#k-lform').value,side:$('#k-lside').value,repeats:+$('#k-lrep').value,   // 회차 5N
       instance:$('#k-linst').value,track:$('#k-lmode').value,pseudo:$('#k-lpz').value==='1'};
     if(!body0.legal.pseudo)body0.legal.pseudo_off_reason='화면 — 사용자가 끔(지어낸 사안)';

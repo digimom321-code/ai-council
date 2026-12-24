@@ -22,7 +22,7 @@ Design(디자인 공모) · Legal(모의재판) — 중 하나를 골라 부릅�
 | 1 | **합의부 Research** | `research` | 환각 없이 찾기 — 좌석마다 출처를 달고, 막힌 항목은 다른 좌석이 다른 길로 찾아 준다 · 깊이 3단 | `council_modes.py` · `council_kinds.py` | 없음 |
 | 2 | **합의부 Decision** | `decision` | 결정 돕기 — 선택지별 장단·되돌림 비용·권고 → 검증 → 반박 → 결정문(사람 결정 필요 여부) · 다수결 금지 | `council_kinds.py` · `council_modes.py` | 없음 |
 | 3 | **합의부 Engineers** | `engineers` | 고치기·짓기 — 좌석마다 격리 사본에서 실제로 고치고, 기계가 검증 명령을 돌리고, 다른 회사 좌석이 이름 가린 패치(소스 전부)를 리뷰 → 검증을 통과한 최적안을 원 대상에 반영(반영 전 원본 보관 · 되돌리기) · 영상·3D·시뮬도 | `council_eng.py` · `council_apply.py` · (영상·3D·시뮬) `council_media.py` · `tools/` | (영상·3D·시뮬만) `requirements-media.txt` · ffmpeg · Blender |
-| 4 | **합의부 Design** | `design` | 디자인 공모 — 좌석마다 출품(SVG·HTML·영상·PPT) → 코드 기계 점검 → 익명 전시 → 꼴별 채점 기준으로 심사 → 결선 → 최우수작 자동 채택 | `council_eng.py` · (영상·PPT) `council_media.py` | (영상·PPT만) `requirements-media.txt` · ffmpeg · LibreOffice |
+| 4 | **합의부 Design** | `design` | 디자인 공모 — 좌석마다 출품(SVG·HTML·영상·PPT) → 코드 기계 점검 → 익명 전시 → 꼴별 채점 기준으로 심사 → 결선 → 최우수작 자동 채택 / **팀 제작**(이미지·영상) — 좌석들이 기획·감독·컷 분담·검수를 나눠 맡아 하나를 함께 완성 | `council_eng.py` · 팀 제작 `council_studio.py` · (영상·PPT) `council_media.py` | (영상·PPT만) `requirements-media.txt` · ffmpeg · LibreOffice |
 | 5 | **합의부 Legal** | `legal` | 모의재판 — 좌석들이 양쪽 대리인과 재판부를 나눠 맡아 쟁점 정리 → 서면 공방 → 증명책임 → 판결(다수결 아님) → 항소심, 반복해 최선의 대응전략 · 서면 검토 · 가명화(기본 끔 — 켜서 씀) | `council_legal.py` | 없음 |
 
 종류별 역할 지시문·좌석 편성·절차·결과 틀은 [`kinds.yaml`](kinds.yaml), 단계 켬/끔 같은 값은 [`protocol.yaml`](protocol.yaml),
@@ -38,7 +38,7 @@ Design(디자인 공모) · Legal(모의재판) — 중 하나를 골라 부릅�
 | `research` | 국내 법령·판례 `law_kr` · 조약·국제기구 문서·외국법 `law_intl` · 학술 문헌·서지 `scholarly` · 통계·수치 `stats` · 기술 문서·사양 `tech` · 시사·현황 `news` | 좌석 · 종합 |
 | `decision` | 법률·소송 전략 `legal` · 집필·편집·투고 `writing` · 기술·설계 `tech` · 구매·비용 `buy` · 운영·일정 `ops` | 좌석 · 종합(되돌리는 법 포함) |
 | `engineers` | 분야 팩 `coding`·`analysis`·`sim`·`media`·`3d` + 대상 폴더에서 읽은 기술 묶음(Python · Node · Flutter · Android · Swift · .NET · Java · Rust · Go · Shell) | 구현 · 리뷰(결함 등급 기준) |
-| `design` | 산출 꼴 `svg`·`html`·`video`·`pptx` + 세부(로고 · 아이콘 · 카드뉴스 · 포스터 · 썸네일 · 화면) | 출품 · 심사(채점 기준) · 결선 |
+| `design` | 산출 꼴 `svg`·`html`·`video`·`pptx`·`image` + 세부(로고 · 아이콘 · 카드뉴스 · 포스터 · 썸네일 · 화면) | 출품 · 심사(채점 기준) · 결선 |
 | `legal` | 사건 꼴 `civil`·`criminal`·`admin` × 단계(쟁점 정리 · 서면 · 판결 · 항소이유 · 대응전략) | 단계마다 |
 
 - 법률 질문에는 분야 점검이 더 얹힙니다 — 해상 `maritime` · 항공 `aviation` · 국제사법·국제거래 `pil` · 국제법·조약·국제기구 `intl` · 스포츠 분쟁 `sports` (예: `expert: "law_kr+maritime"`).
@@ -56,6 +56,7 @@ Design(디자인 공모) · Legal(모의재판) — 중 하나를 골라 부릅�
 | Engineers 리뷰 | 리뷰 좌석에 소스 패치 전부를 줍니다(바이너리는 이름만). 규칙이 고른 안과 리뷰 좌석이 지명한 안이 다르면 결과 머리에 「채택 갈림」 | `features.review_full=false` |
 | Engineers 검증 명령 | 검증 명령을 주지 않으면 대상 폴더의 기술 묶음에서 기본 명령을 찾습니다(없으면 검증 SKIP · 반영 안 함) | `features.auto_verify=false` |
 | Design 기계 점검 · 자동 채택 | SVG·HTML 출품을 코드로 점검(viewBox · 가장 작은 글자 · 바깥 자원 · 글자·바탕 명암비 — 같은 곳에 두 색이 함께 적혀 잴 수 있을 때만)해 심사 좌석에 사실로 넘기고, 최우수작을 run 폴더 `work/adopted/` 에 둡니다. `design_out` 을 주면 그 폴더에도 사본(있는 파일은 덮지 않음) | `features.design_lint=false` · `features.adopt=false` |
+| Design 팀 제작(이미지·영상) | 공모와 다른 길(`design_mode=team` · `design_form=image` 는 기본). 모든 좌석이 동시에 기획안을 내고 → 감독 좌석이 제작표 하나로 합치고 → 좌석들이 컷을 나눠 생성 지시문을 쓰고 → 로컬 ComfyUI 와 Codex 내장 그림 도구가 그림을 만들고 → 자기 회사 것을 뺀 좌석이 채점해 못 미친 컷만 고치고 → 영상이면 움직임·내레이션·편집을 저마다 잘하는 좌석이 맡아(값 칸 `studio.crew`) 그림→영상·음성·자막·장면 전환을 합치고, 완성본을 시사해 부서별로 한 번 고친 뒤 컷마다 앞 판보다 나을 때만 바꾼다. 검색 좌석은 장소·사물의 실제 모습을 조사한다. 유료 API 는 부르지 않는다(음성 명령에 유료 서비스를 적었을 때 그 음성만 예외 — `voice.paid`). ComfyUI 가 있는 기기의 `settings.json` 에 `protocol.studio.comfy.root`·`gpu` 를 적는다. 음성 모델이나 음성 서비스가 있으면 `protocol.studio.voice.command` 에 적는다(비서의 음성을 빌리는 명령 = `tools/say_assistant.py` · 모델 파일 이름은 `council_studio.py` 의 `DEFAULT` · 없으면 Codex 그림 도구만으로 이미지를 만든다). GPU 를 다른 일이 쓰고 있으면 생성하지 않고 사유를 적는다 | `council_studio.py` · 값 칸 `studio` |
 | Legal 가명화 | 기본 끔. 켜면(`legal.pseudo=true` 또는 `r5s.legal.pseudo_default: true`) 좌석에는 가명본만 가고 복원표는 이 기기에 남습니다 | `r5s.legal.pseudo_default` |
 | 조문 대조(법제처 연혁) | 시행 중인 판의 문언으로 대조합니다. 「구 상법(2007. 8. 3. 법률 제8581호로 개정되기 전의 것) 제811조」처럼 판을 적은 인용은 그 당시 판에서 찾고, 표시 없이 현행에 없는 조문은 연혁에서 찾아 「옛 조문(적용 시점 확인)」으로 남깁니다. 질문에 사고·처분·계약 날짜가 있으면 그때 문언이 현행과 다른지 알리고, 답에 적힌 공포일·공포번호·시행일도 연혁과 견줍니다. 경과규정 판단은 하지 않습니다 | `r5t.law_history.enabled` · `r5t.law_dates.enabled` |
 | 인용 주소 대조 | 주소 60개까지 열어 보고, 같은 문장이 적은 날짜·수치·권호가 그 쪽에 있는지 견줍니다(있어도 주장이 맞다는 뜻은 아님). robots.txt 는 기본으로 따르지 않습니다 — 따르려면 `robots: true` | `r5e.url_check.enabled` |
@@ -73,7 +74,7 @@ Design(디자인 공모) · Legal(모의재판) — 중 하나를 골라 부릅�
 | 묶음 | 파일 |
 |---|---|
 | 공통 바탕(core) | `multi_ai_app.py`(앱·화면) · `council_modes.py`(규약 M1~M9 · 검증대장 · 종합) · `council_kinds.py`(종류 틀) · `council_models.py` · `council_scores.py` · `council_dates.py` · `council_iso.py` · `multiai_settings.py` · `protocol.yaml` · `kinds.yaml` · `seats.yaml` · `static/` |
-| 기능별 | Engineers·Design `council_eng.py` · Legal `council_legal.py` · 영상·PPT·3D 도구 `council_media.py`·`tools/` · 전문가 팩 `council_expert.py`·`experts.yaml` · 원 대상 반영·되돌리기 `council_apply.py` |
+| 기능별 | Engineers·Design `council_eng.py` · Design 팀 제작 `council_studio.py` · Legal `council_legal.py` · 영상·PPT·3D 도구 `council_media.py`·`tools/` · 전문가 팩 `council_expert.py`·`experts.yaml` · 원 대상 반영·되돌리기 `council_apply.py` |
 | 부르는 길 | 화면(브라우저) · 명령줄 `council.py` · MCP `mcp/council_mcp.py` — 아래 「MCP」 절 |
 
 새 기능도 같은 꼴(`council_<이름>.py` + `kinds.yaml` 한 칸 + `protocol.yaml` 값 칸)로 붙입니다.

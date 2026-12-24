@@ -180,10 +180,12 @@ def cmd_ask(a):
     if a.level:
         body["level"] = a.level                 # 회차 5F — 서버가 확인(모르는 값 = 400)
     for arg, key in (("expert", "expert"), ("synth_engine", "synth_engine"), ("target", "target"), ("verify_cmd", "verify_cmd"),
-                     ("pack", "pack"), ("design_form", "design_form"), ("design_out", "design_out")):     # 회차 5S — 준 칸만(안 주면 몸통 그대로)
+                     ("pack", "pack"), ("design_form", "design_form"), ("design_mode", "design_mode"), ("design_out", "design_out")):     # 회차 5S — 준 칸만(안 주면 몸통 그대로)
         v = (getattr(a, arg, "") or "").strip()
         if v:
             body[key] = _abs(v) if key in ("target", "design_out") else v
+    if getattr(a, "studio", ""):
+        body["studio"] = parse_kv(a.studio)
     if getattr(a, "features", ""):
         ft = {}
         for k, v in parse_kv(a.features).items():
@@ -444,7 +446,9 @@ def main(argv=None):
     p.add_argument("--target", default="", help="(회차 5M · engineers) 대상 폴더·파일(서버 기준 경로)")
     p.add_argument("--verify-cmd", default="", help="(회차 5M · engineers) 검증 명령 — 비우면 기술 묶음 기본값(회차 5S)")
     p.add_argument("--pack", default="", help="(engineers) 분야 팩 — coding·analysis·media·3d·sim")
-    p.add_argument("--design-form", default="", help="(design) 산출 꼴 — svg·html·video·pptx")
+    p.add_argument("--design-form", default="", help="(design) 산출 꼴 — svg·html·video·pptx·image")
+    p.add_argument("--design-mode", default="", help="(design · image·video) team(팀 제작 — 좌석들이 나눠 맡아 함께) · contest(공모)")
+    p.add_argument("--studio", default="", help="(design 팀 제작) aspect=9:16,shots=4,sec=4")
     p.add_argument("--design-out", default="", help="(회차 5S · design) 최우수작 채택본을 더 둘 폴더(있는 파일은 덮지 않음)")
     p.add_argument("--features", default="", help="이번 질의만 기능 켬·끔 — 예 apply=false,expert=off,review_full=on")
     p.add_argument("--wait", action="store_true")

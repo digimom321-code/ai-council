@@ -42,6 +42,8 @@
 
   "_protocol": "(선택) protocol.yaml 값 칸을 이 기기에서만 덮어쓴다 — 아래는 작업 기기 배치(영상·3D 렌더를 다른 기기로 보내기) 예시",
   "protocol": {
+    "_studio": "Design 팀 제작 — 생성을 돌릴 기기(이 기기 또는 tool_host 작업자)의 ComfyUI 폴더(main.py 가 있는 곳)와 GPU 번호. 이 안내 줄은 지우고 쓴다",
+    "studio": {"comfy": {"root": "", "gpu": 0}, "voice": {"name": "", "command": []}},
     "r5q": {
       "placement": {
         "tool_host": "",

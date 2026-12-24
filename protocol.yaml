@@ -545,3 +545,37 @@ modes:
     role_translation: |
       너는 번역 검수자다. 원문(source)과 역문(target) 짝을 대조해 다음만 찾아라 — 누락 · 추가 · 수치 변경 · 부정 반전 · 고유명사 오류.
       문체·어순·역어 선호는 지적하지 마라. 지적마다 원문 구절과 역문 구절을 함께 적어라.
+studio:                   # Design 팀 제작(council_studio.py) — 좌석들이 기획 회의 → 감독 통합 → 컷 분담 → 생성 → 교차 검수·고침 → (영상) 합성을 저마다 잘하는 좌석이 맡아 이미지·영상 하나를 함께 만든다 · 유료 API 0
+  enabled: true
+  default_mode:           # 호출 칸 design_mode 를 비웠을 때 — team(팀 제작) | contest(공모) · 브리프에 「협업·팀 제작·실사 영상」이 있으면 팀 제작
+    image: team
+    video: contest
+  seat_calls: 45          # 좌석 호출 상한(호출자가 limits.seat_calls 를 주면 그 값)
+  crew:                   # 부서마다 맡을 좌석(앞 좌석이 없거나 못 하면 다음 좌석)
+    research: [pplx]      # 실시간 검색으로 장소·사물의 실제 모습 조사
+    motion: [gemini, claude, codex]   # 완성된 그림을 보고 움직임 설계
+    sound: [claude, gemini, codex]    # 내레이션 글
+    edit: [codex, claude, gemini]     # 컷 길이·카메라·장면 전환
+  screen_fix: true        # 완성본 시사 뒤 맡은 부서가 한 번 고침(컷마다 앞 판보다 나을 때만 바꿈)
+  screen_pass: 3.5        # 시사 평균(5점 만점) 기준
+  candidates: 2           # 지시문 하나로 ComfyUI 가 만드는 후보 수
+  pass_mean: 12           # 15점 만점 — 이보다 낮거나 결함 지적이 있으면 고침
+  fix_rounds: 1
+  codex_image: true       # Codex 내장 그림 도구도 후보를 냄(구독 안 · ComfyUI 를 못 쓸 때는 이 길만)
+  voice:                  # 내레이션 목소리 — command 가 비면 edge-tts(무료 · 온라인) · 로컬 음성 모델 명령은 기기 값이라 settings.json protocol.studio.voice.command 에(목록 · {text_file} {out} {name} {seed} 자리)
+    name: ""              # command 의 {name}
+    edge: ""              # edge-tts 목소리 이름(빈 값 = r5q.video.voice)
+    tries: 3              # 받아쓰기로 확인해 잘못 읽었으면 다시 하는 횟수
+    min_match: 0.9
+    at: worker            # worker = 합성하는 기기에서 읽음 · caller = 앱이 도는 기기에서 읽어 보냄(음성 키가 그 기기에만 있을 때 · 같은 글은 다시 읽지 않음)
+    paid: false           # 음성 명령이 유료 서비스를 부르면 true — 결과 글의 비용 줄에 적는다
+  clip_sec: 4
+  upscale:                # 영상 화질 개선(SeedVR2 · 컷당 약 4분)
+    default: false
+    intensive: true
+  comfy:                  # ComfyUI — 꺼져 있으면 켜서 쓰고 끝나면 끔 · 켜져 있으면 빌려 씀 · GPU 가 바쁘면 쓰지 않음 · 자리(root)와 gpu 는 기기 값이라 settings.json protocol.studio.comfy 에
+    root: ""
+    port: 8190
+    gpu: 0
+    min_free_mb: 11000    # 쓸 GPU 의 빈 메모리가 이보다 적으면 쓰지 않음
+    busy_util: 30

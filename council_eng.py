@@ -281,7 +281,11 @@ def prepare(d, kinfo):
         if form not in ("svg", "html", "image", "video", "pptx"):
             form = ("svg" if re.search(r"svg|아이콘|icon|로고|logo", q, re.I) else
                     "video" if re.search(r"영상|동영상|video|릴스|쇼츠|shorts|애니메이션 영상", q, re.I) else      # 회차 5Q — 영상 낱말
+                    "image" if re.search(r"이미지|일러스트|삽화|실사 ?(?:사진|그림)|사진(?:을|처럼| 한 장)|그림(?:을|체| 한 장)", q) and not re.search(r"카드 ?뉴스|포스터|화면", q) else
                     "pptx" if re.search(r"pptx?|파워포인트|프레젠테이션|슬라이드 양식|발표 자료", q, re.I) else "html")
+        import council_studio as CST                                     # 팀 제작 — 이미지·영상을 좌석들이 나눠 맡아 함께 만든다(공모와 다른 길)
+        if CST.wants(d, form) == "team":
+            info.update(design_mode="team", studio=CST.prepare(d, form))
         info["form"] = form
         try:
             info["entries"] = max(1, min(int(r5m_conf("design").get("entries_max") or 3),
@@ -1542,12 +1546,15 @@ def _capture_main(jp):
 
 def dsg_run(job):
     info = job.get("_r5m") or {}
+    if info.get("design_mode") == "team":
+        import council_studio as CST
+        return CST.run(job)
     t0 = time.time()
     rid = job["id"]
     form = info.get("form") or "svg"
     if form == "image":
         form = "svg"
-        info["form_note"] = "이미지(래스터) 출품은 이번 판에서 SVG 로 돌림 — 좌석 이미지 생성은 Codex·Gemini 만 되고 Perplexity·Claude 는 안 됨(5M 0-4 실측)"
+        info["form_note"] = "공모에서는 이미지(래스터)를 SVG 로 돌림 — 실제 그림은 팀 제작(design_mode=team)으로 만든다"
     c = r5m_conf("design")
     size, small = int(c.get("size") or 512), int(c.get("small") or 32)
     n = int(info.get("entries") or 2)
@@ -1988,6 +1995,10 @@ def head_agree(meta):
     """결과 머리 「좌석 합의도」 — Engineers = 검증 통과·리뷰 결함 · Design = 심사 점수 갈림. 그 밖 None(5K 꼴 그대로)."""
     if meta.get("design"):
         d = meta["design"]
+        if d.get("mode") == "team":
+            return dict(kind="검수", issues=d.get("n_shots", 0), agree=0, split=0, left=None,
+                        line=f"팀 제작 {d.get('status')} — 컷 {d.get('n_shots', 0)} · 후보 {d.get('n_entries', 0)} · 고른 컷 평균 "
+                             f"{d['mean'] if d.get('mean') is not None else '채점 없음'}/15")
         sp = d.get("spread") or {}
         return dict(kind="심사", issues=sp.get("n", 0), agree=sp.get("n", 0) - sp.get("split", 0), split=sp.get("split", 0), left=None,
                     line=f"심사 점수 갈림 — 비교 {sp.get('n', 0)}점 · 최대 차 {sp.get('max', 0)}/{d.get('scale') or 25} · 갈림(차 ≥ 6) {sp.get('split', 0)} · "
@@ -2011,6 +2022,9 @@ def gallery_html(run_dir, rid):
             g = json.load(fh)
     except (OSError, ValueError):
         return None
+    if g.get("mode") == "team":
+        import council_studio as CST
+        return CST.gallery_html(g, rid)
     lab = _cm()._seat_label
     e = html.escape
 

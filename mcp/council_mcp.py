@@ -173,8 +173,13 @@ TOOLS = [
                 "need_vram_gb": {"type": "number", "description": "(회차 5Q · engineers 도구형) 필요한 GPU 메모리(GB) — 이 기기보다 크면 대형 메모리 기기(ATOM) 작업자 · 법학AI학습이 쓰는 중이면 기다리거나 낮춤"},
                 "verify_expect": {"type": "array", "items": {"type": "object"},
                                   "description": "(회차 5M · analysis) [{name, value, tol}] — 검증 명령 출력의 「name = 값」을 대조"},
-                "design_form": {"type": "string", "enum": ["svg", "html", "video", "pptx"],
-                                "description": "(회차 5M·5Q · design) 산출 꼴 — 비우면 브리프 낱말로 · video = 장면 HTML + 대본 → 음성·자막·ffmpeg 합성 영상 · pptx = python-pptx 발표 양식"},
+                "design_form": {"type": "string", "enum": ["svg", "html", "video", "pptx", "image"],
+                                "description": "(회차 5M·5Q · design) 산출 꼴 — 비우면 브리프 낱말로 · video = 장면 HTML + 대본 → 음성·자막·ffmpeg 합성 영상 · pptx = python-pptx 발표 양식 · image = 생성 이미지(팀 제작)"},
+                "design_mode": {"type": "string", "enum": ["team", "contest"],
+                                "description": "(design · image·video) team = 팀 제작: 좌석들이 기획 회의 → 감독 통합 → 컷 분담 → 생성(로컬 모델·Codex 그림 도구) → 교차 검수·고침 → 합성으로 "
+                                               "하나를 함께 만든다 · contest = 공모(좌석마다 따로). 비우면 image = team, video = contest"},
+                "studio": {"type": "object", "description": "(design 팀 제작) {aspect 1:1|9:16|16:9 · shots 컷 수 1~6 · sec 컷당 초 2~5} — 비우면 브리프 낱말과 기본값",
+                           "properties": {"aspect": {"type": "string", "enum": ["1:1", "9:16", "16:9"]}, "shots": {"type": "integer"}, "sec": {"type": "integer"}}},
                 "entries": {"type": "integer", "description": "(회차 5M · design) 좌석당 출품 수 1~3(기본 2)"},
                 "assumed": {"type": "array", "items": {"type": "string"},
                             "description": "(회차 5M · design) 브리프 되물음 대신 가정한 것 목록(무인·MCP) — 결과 「미확인·위험」에 적힌다"},
@@ -381,7 +386,7 @@ def tool_ask(a):
     _ensure()
     body = {k: a[k] for k in ("question", "files", "folder", "seat_cfg", "author_company",
                               "exclude_reason", "timeout", "limits", "features", "level") if a.get(k) not in (None, "", [], {})}
-    for k in ("target", "verify_cmd", "pack", "verify_expect", "design_form", "entries", "assumed", "legal", "media_spec", "need_vram_gb") \
+    for k in ("target", "verify_cmd", "pack", "verify_expect", "design_form", "design_mode", "studio", "entries", "assumed", "legal", "media_spec", "need_vram_gb") \
             + (("expert", "synth_engine", "design_out") if R5S else ()):     # 회차 5M · 5N(legal) · 5S(전문가 팩·종합 엔진·채택본 폴더) — 준 칸만
         if a.get(k) not in (None, "", [], {}):
             body[k] = a[k]
