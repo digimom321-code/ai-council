@@ -62,7 +62,8 @@ R5Q_DEFAULT = {
                      "code_sync": True},   # 작업자의 합의부 코드를 이 기기와 같은 판으로(빨리 감기만 · 끄면 묻지도 않음)
     "newpc_busy": {"gpu_util_pct": 30, "samples": 3, "ssh_timeout": 20,
                    "proc_patterns": [], "ollama_allow": ["bge-m3"], "caller_marks": {},
-                   "board": "", "board_line": "GPU 작업:", "board_fresh_min": 60},
+                   "board": "", "board_line": "GPU 작업:", "board_fresh_min": 60,
+                   "round_lock_dirs": [], "round_lock_fresh_min": 10, "round_lock_skip": []},
     "recipe_memory": {"enabled": {"default": False}, "top": 3, "recent_edits": 3},   # STEP 6-2 — 기본 끔(측정 뒤)
     "render_timeout": 600,               # 렌더 1건 시간 상한(초) · 예산 10분
     "max_mb": 500,                       # 산출물 1건 크기 상한
@@ -459,7 +460,7 @@ def _newpc_gate(w, hc, job, state=None, wait=True):
 
 
 def _slim(st):
-    return {k: st.get(k) for k in ("busy", "why", "util", "reach", "procs", "ollama", "marks") if k in (st or {})}
+    return {k: st.get(k) for k in ("busy", "why", "util", "reach", "procs", "ollama", "marks", "locks") if k in (st or {})}
 
 
 def _caller_marks(nb):
@@ -504,7 +505,7 @@ def _board(nb):
 
 def newpc_busy(name=None, hc=None):
     """윈도 작업자가 다른 계산으로 바쁜가(읽기만 · SSH 1회 · 실행 0). ①GPU 사용률 표본 최대 ≥ 기준 ②작업 프로세스(proc_patterns)
-       ③Ollama 에 허용 밖 모델 ④호출 기기 표지 파일 ⑤상태판 ⑥접속 실패 = 바쁨(안전측). → dict(busy, why, util, reach, tools…)."""
+       ③Ollama 에 허용 밖 모델 ④호출 기기 표지 파일 ⑤상태판 ⑥접속 실패 = 바쁨(안전측) ⑦작업자의 회차 잠금(CPU 만 쓰는 일). → dict(busy, why, util, reach, tools…)."""
     pc = conf("placement")
     name = name or pc.get("tool_host") or ""
     hc = hc if hc is not None else host_cfg(name)
@@ -517,6 +518,8 @@ def newpc_busy(name=None, hc=None):
         rs.append(b)
     mai = str(hc.get("multiai") or "")
     rc, out, err = ssh_call(hc["ssh"], "busy", dict(samples=int(nb.get("samples") or 3), proc_patterns=nb.get("proc_patterns") or [],
+                                                     lock_dirs=nb.get("round_lock_dirs") or [], lock_skip=nb.get("round_lock_skip") or [],
+                                                     lock_fresh_min=float(nb.get("round_lock_fresh_min") or 10),
                                                      doctor=(mai.rstrip("\\/") + "\\_state\\media_doctor.json") if mai else ""),
                             timeout=int(nb.get("ssh_timeout") or 20) + 40, hc=hc)
     try:
@@ -533,12 +536,16 @@ def newpc_busy(name=None, hc=None):
         rs.insert(0, f"GPU {u:.0f}%")
     if d.get("procs"):
         rs.append("작업 프로세스 " + "; ".join(d["procs"])[:120])
+    if nb.get("round_lock_dirs") and "locks" not in d:
+        rs.append("회차 잠금을 못 읽음 — 바쁨으로 봄")
+    elif d.get("locks"):
+        rs.append("회차 잠금 " + ", ".join(d["locks"])[:120])
     allow = [str(a).lower() for a in (nb.get("ollama_allow") or [])]
     om = [x for x in (d.get("ollama") or []) if not any(str(x).lower().startswith(a) for a in allow)]
     if om:
         rs.append("Ollama 다른 모델 " + ", ".join(om)[:80])
     return dict(busy=bool(rs), why=(" · ".join(rs) if rs else f"GPU {u:.0f}%"), util=u, reach=True, procs=d.get("procs") or [],
-                ollama=d.get("ollama") or [], marks=rs, tools=d.get("tools") or {}, worker=d.get("host"))
+                ollama=d.get("ollama") or [], locks=d.get("locks") or [], marks=rs, tools=d.get("tools") or {}, worker=d.get("host"))
 
 
 # --- 원격 작업자(SSH) — 단추 누를 때만 접속 · 상주 폴러 없음. 원격 쪽은 python3 하나로 push·run·pull·busy 를 한다.
@@ -600,6 +607,44 @@ def gpu():
             a=[x.strip() for x in ln.split(",")];r.append((float(a[0]),float(a[1])))
     except Exception:pass
     return r
+def alive(pid):
+    try:pid=int(pid)
+    except (TypeError,ValueError):return False
+    if pid<=0:return False
+    if os.name=="nt":
+        import ctypes
+        k=ctypes.windll.kernel32;h=k.OpenProcess(0x1000,False,pid)
+        if not h:return k.GetLastError()==5
+        c=ctypes.c_ulong();ok=k.GetExitCodeProcess(h,ctypes.byref(c));k.CloseHandle(h)
+        return not ok or c.value==259
+    try:os.kill(pid,0)
+    except ProcessLookupError:return False
+    except OSError:pass
+    return True
+def round_locks(dirs,skip,fresh):
+    import datetime,socket
+    me=socket.gethostname().lower();skip=[re.compile(x,re.I) for x in skip];got=[]
+    for raw in dirs:
+        p=os.path.expanduser(os.path.expandvars(str(raw)))
+        try:names=sorted(os.listdir(p))
+        except OSError:got.append("잠금 자리를 못 엶 "+os.path.basename(p.rstrip("\\/")));continue
+        for n in names:
+            if not n.lower().endswith(".json"):continue
+            f=os.path.join(p,n)
+            try:
+                j=json.load(open(f,encoding="utf-8-sig"))
+                if str(j.get("host") or j.get("hostname") or "").lower()!=me:continue
+                label=str(j.get("task") or j.get("track") or n)[:40]
+                if any(r.search(label) or r.search(str(j.get("track") or "")) for r in skip):continue
+                try:hb=datetime.datetime.fromisoformat(j["heartbeat"]).timestamp()
+                except Exception:hb=0
+                if alive(j.get("pid")) or time.time()-hb<fresh*60:got.append(label)
+            except FileNotFoundError:continue
+            except Exception:
+                try:
+                    if time.time()-os.path.getmtime(f)<fresh*60:got.append("못 읽은 잠금 "+n[:40])
+                except OSError:pass
+    return got
 if v=="push":
     os.makedirs(d,exist_ok=True);t=tarfile.open(fileobj=io.BytesIO(base64.b64decode(sys.stdin.buffer.read())),mode="r:")
     try:t.extractall(d,filter="data")
@@ -663,7 +708,9 @@ elif v=="busy":
         dd=json.load(open(A.get("doctor") or "",encoding="utf-8"))
         tools={k:x.get("path") for k,x in (dd.get("tools") or {}).items() if x.get("ok")}
     except Exception:pass
-    out({"util":u,"mem":mem,"procs":sorted(set(procs)),"ollama":om,"tools":tools,"host":os.environ.get("COMPUTERNAME","")})
+    try:locks=round_locks(A.get("lock_dirs") or [],A.get("lock_skip") or [],float(A.get("lock_fresh_min") or 10))
+    except Exception as e:locks=["잠금 확인 실패 "+type(e).__name__]
+    out({"util":u,"mem":mem,"locks":locks,"procs":sorted(set(procs)),"ollama":om,"tools":tools,"host":os.environ.get("COMPUTERNAME","")})
 elif v=="sync":
     want=A.get("want") or "";r={"state":"error","want":want,"head":"","host":os.environ.get("COMPUTERNAME","")}
     ev=dict(os.environ,GIT_TERMINAL_PROMPT="0",GCM_INTERACTIVE="never")

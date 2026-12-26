@@ -205,6 +205,50 @@ check("② 상태판 「GPU 작업: <일>」 = 바쁨 · 「없음」 = 바쁨 �
       nbb.get("busy") and "상태판" in nbb["why"] and not nbb2.get("busy"), (nbb, nbb2))
 CMED.conf = _conf
 
+# 회차 잠금 — GPU 를 쓰지 않는 일도 바쁨(작업자 기기의 살아 있는 잠금만)
+import datetime as _dt
+import socket as _sk
+ld = os.path.join(TMP, "locks")
+os.makedirs(ld)
+
+
+def _lock(name, pid, age_min=0, host=None, task=None):
+    hb = (_dt.datetime.now() - _dt.timedelta(minutes=age_min)).isoformat(timespec="seconds")
+    with open(os.path.join(ld, name + ".json"), "w", encoding="utf-8") as fh:
+        json.dump(dict(host=host or _sk.gethostname(), pid=pid, heartbeat=hb, task=task or name), fh)
+
+
+def _busy_locks(**kw):
+    CMED.conf = lambda name: dict(_conf(name), caller_marks={}, proc_patterns=[], gpu_util_pct=101, board="",
+                                  round_lock_dirs=kw.get("dirs", [ld]), round_lock_skip=kw.get("skip", [])) if name == "newpc_busy" else _conf(name)
+    try:
+        return CMED.newpc_busy("TOOL-PC", dict(HC))
+    finally:
+        CMED.conf = _conf
+
+
+dead = subprocess.Popen([sys.executable, "-c", "pass"])
+dead.wait()
+def _no_lock(st):                       # GPU 를 못 재는 기기(리눅스)에서도 잠금 판정만 잰다
+    return st.get("locks") == [] and "회차 잠금" not in st["why"]
+
+
+nl0 = _busy_locks()
+check("② 회차 잠금 폴더가 비어 있으면 잠금 사유 없음", _no_lock(nl0), nl0)
+_lock("OLD", dead.pid, age_min=90)
+_lock("ELSE", os.getpid(), host="other-pc")
+nl1 = _busy_locks()
+check("② 끝난 프로세스의 오래된 잠금 · 다른 기기 잠금 = 세지 않음", _no_lock(nl1), nl1)
+_lock("RUN-PID", os.getpid(), age_min=90)
+_lock("RUN-BEAT", None, age_min=1)
+nl2 = _busy_locks()
+check("② 살아 있는 pid · 새 heartbeat 잠금 = 바쁨(GPU 를 쓰지 않아도)",
+      nl2.get("busy") and sorted(nl2.get("locks") or []) == ["RUN-BEAT", "RUN-PID"] and "회차 잠금" in nl2["why"], nl2)
+nl3 = _busy_locks(skip=["^RUN-"])
+check("② round_lock_skip 에 맞는 작업은 세지 않음", _no_lock(nl3), nl3)
+nl4 = _busy_locks(dirs=[os.path.join(TMP, "no-such-locks")])
+check("② 잠금 폴더를 못 열면 바쁨으로 봄", nl4.get("busy") and "못 엶" in nl4["why"], nl4)
+
 # ═════════════════════════════════ ③ 윈도 작업자 길 push → run → pull ═════════════════════════════════
 _hc = CMED.host_cfg
 CMED.host_cfg = lambda name: dict(HC) if str(name).upper() == "TOOL-PC" else _hc(name)

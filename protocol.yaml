@@ -366,6 +366,9 @@ r5q:                      # 회차 5Q(2026-12-18 — 보고 _state/ROUND5Q_20261
     board: ''             # (선택) 상태판 md — 볼트 기준 상대 경로 · 「board_line <일>」 줄이 board_fresh_min 분 안이고 「없음」이 아니면 바쁨
     board_line: 'GPU 작업:'
     board_fresh_min: 60
+    round_lock_dirs: []   # 작업자에 있는 회차 잠금 폴더(*.json · host·pid·heartbeat) — 그 기기의 잠금이 살아 있으면 바쁨(GPU 를 안 쓰는 일도) · 기기 값은 settings.json
+    round_lock_fresh_min: 10   # pid 가 없어도 heartbeat 가 이 분 안이면 살아 있는 잠금
+    round_lock_skip: []   # 작업 이름·트랙이 이 정규식에 맞는 잠금은 세지 않음
   recipe_memory:          # STEP 6-2 — 지난 출품의 점수·사람 반응(채택·수정·버림)을 출품 지시문에 「참고 레시피」로 붙임 · 원장 <볼트>/_state/council/media_recipes.jsonl(덧붙이기만)
     enabled:
       default: false      # 7 측정 전 끔 — 켜려면 true 또는 호출 features.recipe_memory=true
