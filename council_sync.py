@@ -400,7 +400,7 @@ def pipeline(entry, gd, letter, job, c):
         fr = M.frames6(p(".mp4"), gd, f"entry_{letter}")
         ok, bad = M.judge_media(fr["inspect"], dict(sec=sec, width=size, audio=bool(script), sync=dict(speech=sp, cue=cue, starts=sc["starts"], conf=c)))
         if over > 0:
-            bad0.append(f"말이 {float(vc['sec']):g}초를 {over:.2f}초 넘음(자르지 않고 {sec:g}초로)")
+            bad0.append(f"영상 길이 {sec:g}초 — 말이 {sp['end']:.1f}초에 끝나 정한 {float(vc['sec']):g}초를 넘김(자르지 않음)")
         if not sc["fitted"]:
             bad0.append("장면 시각 맞춤 안 됨")
         v = fr["inspect"].pop("sync", {})

@@ -182,6 +182,11 @@ if ff and importlib.util.find_spec("playwright"):
         f2, f3 = top.index(1), top.index(2)
         want = [int(s * 30) for s, _ in r["check"]["speech"]["spans"][1:]]
         check("⑤ 실제 영상 — 장면이 바뀌는 프레임이 말 시작에서 3프레임 안 · 자막이 비는 사이에 바뀜", abs(f2 - want[0]) <= 3 and abs(f3 - want[1]) <= 3, (f2, f3, want, r["mcheck"]))
+        M.conf = lambda k: dict(_c(k), sec=5, size=360) if k == "video" else _c(k)
+        long = S.pipeline(dict(code=H, script=SCRIPT, mp3=WAV), gd, "B", job1, C)
+        M.conf = _c
+        check("⑤ 정한 길이를 넘는 말 — 자르지 않고 길이와 말 끝을 결함 한 줄로", long["check"]["speech_cut_s"] <= 0.02 and long["check"]["sec"] > 5.4
+              and any("말이 5.4초에 끝나 정한 5초를 넘김" in x for x in long["mdefects"]), (long["mdefects"], long["check"]))
         check("⑤ 실제 영상 — 점검 통과 · 말 잘림 없음 · 시각 띠가 화면에 없음(높이 그대로)", r["mok"] and r["check"]["speech_cut_s"] <= 0.02 and r["inspect"]["height"] == 360, (r["mdefects"], r["check"]))
 else:
     skip("⑤ 실제 녹화", "ffmpeg 또는 playwright 없음")
