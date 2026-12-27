@@ -1453,7 +1453,7 @@ def capture(entries, out_dir, form, size, small, timeout):
 
 
 _MEDIA_KEYS = ("video", "preview", "frames", "pages", "pptx", "pdf", "script", "asr_sim", "asr_device", "inspect", "check", "mok", "mdefects",
-               "mcheck", "sec_render")
+               "mcheck", "sec_render", "style")
 
 
 def _media_capture(items, gd, form, job, where):
@@ -1470,6 +1470,8 @@ def _media_capture(items, gd, form, job, where):
                   CMED.video_pipeline if form == "video" else CMED.pptx_pipeline)
             r = fn(dict(code=g.get("code") or _rd(g["src"]), script=g.get("script", "")), gd, g["letter"], job)
             r["sec_render"] = r.pop("sec", None)
+            if form == "video" and r.get("video") and CMED.on(job, "style_rules"):   # 회차 5U — 규칙 점검(기록만)
+                r["style"] = CMED.style_check(job, gd, r)
             if r.get("code_sync"):                                       # 작업자 코드 판 대조 — meta 와 보고서 우려 줄로
                 job["_r5q"] = dict(job.get("_r5q") or {}, code_sync=r.pop("code_sync"))
             out[g["letter"]] = r
@@ -1569,7 +1571,11 @@ def dsg_run(job):
         if where.get("where") == "remote" and not CMED.design_remote_ok(where):   # COUNCIL-1S — 윈도 작업자(새PC)면 그 기기의 같은 파이프라인
             where = dict(where, where="none", why=where.get("why", "") + " — Design 렌더는 부른 기기에서만(다른 기기 렌더 = Engineers 작업자 길)")
         rb = CMED.recipe_block(job, form)
+        xb = CMED.entry_extra(job, form)                                  # 회차 5U — 시각 맞춤·스타일 규칙(기본 끔 = '')
         job["_r5q"] = dict(job.get("_r5q") or {}, placement=where, form=form, host=CMED.host(), recipe_memory=bool(rb), recipe_chars=len(rb))
+        if xb:
+            job["_r5q"].update(extra_chars=len(xb), extra_sha256=hashlib.sha256(xb.encode("utf-8")).hexdigest(),
+                               video_sync=CMED.on(job, "video_sync"), style_rules=CMED.on(job, "style_rules"))
         if where.get("where") != "local":
             info["form_note"] = where.get("why", "")
     job["phase"] = "answer"
@@ -1577,7 +1583,7 @@ def dsg_run(job):
 
     def one(k):
         if media:
-            ok, out, _ = seat(job, k, CMED.media_entry_prompt(_role(job, "entry"), _task(job), n, form, assumed, rb), "dsg_entry", "출품")
+            ok, out, _ = seat(job, k, CMED.media_entry_prompt(_role(job, "entry"), _task(job), n, form, assumed, rb, xb), "dsg_entry", "출품")
             ents[k] = CMED.parse_media_entries(out, form, n)
         else:
             ok, out, _ = seat(job, k, entry_prompt(job, n, form, assumed), "dsg_entry", "출품")
@@ -1619,7 +1625,7 @@ def dsg_run(job):
         def fix(g):
             notes = "\n".join(f"- {_cm()._seat_label(j)}: {s.get('note') or ''} (합 {s.get('total')}/{30 if media else 25})" for j, s in (g.get("by") or {}).items())
             if media:                                                    # 회차 5Q — 영상·PPT 결선 고침(같은 꼴로 다시 냄)
-                p = CMED.media_fix_prompt(_role(job, "fix"), _task(job), g, form, notes)
+                p = CMED.media_fix_prompt(_role(job, "fix"), _task(job), g, form, notes, xb)
                 ok, out, _ = seat(job, g["seat"], p, "dsg_final", "결선 고침")
                 got = CMED.parse_media_entries(out, form, 1)
                 if got:

@@ -1,0 +1,474 @@
+{
+ "schema": "style_rules/1",
+ "version": "v1",
+ "status": "임시 — 참고 영상을 사용자가 정하기 전에 회차가 고른 3개로 만들었다. 기본값은 끔이다",
+ "first": "브리프가 색·위치·글자 수를 정했으면 브리프가 먼저다",
+ "head": "브리프가 색·위치·글자 수를 정했으면 브리프가 먼저다. 아래는 브리프가 정하지 않은 곳에만 쓴다.",
+ "split_rule": "세 영상의 가장 큰 값이 가장 작은 값의 2배를 넘으면 규칙으로 삼지 않고 split 에 적는다",
+ "position": "참고 영상은 세로(720×1280), 합의부 영상은 정사각(1080×1080)이므로 자리는 비율로만 옮긴다",
+ "videos": [
+  {
+   "id": "35d4",
+   "sec": 34.69,
+   "size": "720x1280",
+   "fps": 30,
+   "cuts_tool": 1,
+   "scenes_eye": 11
+  },
+  {
+   "id": "439f",
+   "sec": 53.48,
+   "size": "720x1280",
+   "fps": 30,
+   "cuts_tool": 2,
+   "scenes_eye": 7
+  },
+  {
+   "id": "cd7c",
+   "sec": 51.83,
+   "size": "720x1280",
+   "fps": 30,
+   "cuts_tool": 1,
+   "scenes_eye": 6
+  }
+ ],
+ "rules": [
+  {
+   "key": "line_chars",
+   "name": "한 줄 글자 수",
+   "say": "자막과 화면 글은 한 줄에 14자 이하로 쓴다(공백·문장부호 빼고 · 보통 8~10자). 대본도 한 문장이 한 줄에 들어가게 짧게 쓴다.",
+   "unit": "자(공백·부호 뺌)",
+   "range": [
+    null,
+    14
+   ],
+   "evidence": [
+    {
+     "video": "35d4",
+     "median": 10,
+     "min": 3,
+     "max": 12,
+     "n": 27
+    },
+    {
+     "video": "439f",
+     "median": 8,
+     "min": 4,
+     "max": 14,
+     "n": 20
+    },
+    {
+     "video": "cd7c",
+     "median": 9,
+     "min": 5,
+     "max": 12,
+     "n": 33
+    }
+   ],
+   "machine": true,
+   "how": "자막 파일의 가장 긴 줄"
+  },
+  {
+   "key": "lines",
+   "name": "줄 수",
+   "say": "한 번에 보이는 자막과 글 묶음은 3줄을 넘기지 않는다.",
+   "unit": "줄",
+   "range": [
+    null,
+    3
+   ],
+   "evidence": [
+    {
+     "video": "35d4",
+     "median": 1,
+     "min": 1,
+     "max": 2,
+     "n": 21
+    },
+    {
+     "video": "439f",
+     "median": 2,
+     "min": 2,
+     "max": 2,
+     "n": 10
+    },
+    {
+     "video": "cd7c",
+     "median": 3,
+     "min": 2,
+     "max": 3,
+     "n": 12
+    }
+   ],
+   "machine": true,
+   "how": "자막 1개의 줄 수 최댓값",
+   "note": "중앙값은 1·2·3으로 갈려 최댓값만 규칙으로 쓴다(2·2·3)"
+  },
+  {
+   "key": "width",
+   "name": "글 폭",
+   "say": "글 한 줄의 폭은 화면 폭의 절반에서 3분의 2로 하고, 넓어도 80%를 넘기지 않는다.",
+   "unit": "화면 폭의 %",
+   "range": [
+    39,
+    81
+   ],
+   "evidence": [
+    {
+     "video": "35d4",
+     "median": 66.9,
+     "min": 39.4,
+     "max": 80.8,
+     "n": 21
+    },
+    {
+     "video": "439f",
+     "median": 54.9,
+     "min": 40.8,
+     "max": 68.6,
+     "n": 10
+    },
+    {
+     "video": "cd7c",
+     "median": 49.3,
+     "min": 41.9,
+     "max": 60.6,
+     "n": 12
+    }
+   ],
+   "machine": false,
+   "how": "장면 글의 자리를 영상만 보고 가를 수 없어 재지 않는다"
+  },
+  {
+   "key": "clear",
+   "name": "자막 자리",
+   "say": "자막은 화면 아래쪽 5분의 1에 앱이 넣는다. 그 자리에는 글·그림을 두지 않아 자막이 본 그림과 겹치지 않게 한다.",
+   "unit": "자막이 본 그림을 덮는 장면 수",
+   "range": [
+    0,
+    0
+   ],
+   "evidence": [
+    {
+     "video": "35d4",
+     "value": 0
+    },
+    {
+     "video": "439f",
+     "value": 0
+    },
+    {
+     "video": "cd7c",
+     "value": 0
+    }
+   ],
+   "machine": false,
+   "how": "눈으로 봄",
+   "note": "자막 높이 자체는 갈린다(17.7·71.9·69.4%). 세 영상에 공통인 것은 겹침 0이다. 아래 5분의 1은 합의부 영상에서 자막이 지금 들어가는 자리다"
+  },
+  {
+   "key": "ground",
+   "name": "바탕",
+   "say": "바탕은 한 가지 색으로 두고 화면의 60% 이상을 비워 둔다.",
+   "unit": "바탕색이 차지하는 화면 %",
+   "range": [
+    60,
+    null
+   ],
+   "evidence": [
+    {
+     "video": "35d4",
+     "value": 79.3
+    },
+    {
+     "video": "439f",
+     "value": 90.9
+    },
+    {
+     "video": "cd7c",
+     "value": 60.8
+    }
+   ],
+   "machine": true,
+   "how": "고르게 뽑은 12장의 중앙값"
+  },
+  {
+   "key": "contrast",
+   "name": "글자 대비",
+   "say": "본문 글자는 바로 뒤 색과 명암비 15 이상으로 한다(거의 검정과 거의 흰색).",
+   "unit": "명암비",
+   "range": [
+    15,
+    null
+   ],
+   "evidence": [
+    {
+     "video": "35d4",
+     "value": 15.3,
+     "colors": [
+      "#19191C",
+      "#F4EFE6"
+     ]
+    },
+    {
+     "video": "439f",
+     "value": 16.7,
+     "colors": [
+      "#F0EDEE",
+      "#070E0E"
+     ]
+    },
+    {
+     "video": "cd7c",
+     "value": 19.0,
+     "colors": [
+      "#FFFFFF",
+      "#101010"
+     ]
+    }
+   ],
+   "machine": false,
+   "how": "글자와 바탕을 영상만 보고 가를 수 없어 재지 않는다",
+   "note": "cd7c는 흰 글자와 검은 외곽선의 명암비"
+  },
+  {
+   "key": "accent",
+   "name": "강조",
+   "say": "강조색은 하나만 쓰고, 문장이 아니라 핵심 낱말에만 입힌다.",
+   "unit": "자막에 쓴 강조색 수",
+   "range": [
+    1,
+    1
+   ],
+   "evidence": [
+    {
+     "video": "35d4",
+     "value": 1
+    },
+    {
+     "video": "439f",
+     "value": 1
+    },
+    {
+     "video": "cd7c",
+     "value": 1
+    }
+   ],
+   "machine": false,
+   "how": "눈으로 봄"
+  },
+  {
+   "key": "scene_move",
+   "name": "장면 전환 시간",
+   "say": "장면이 바뀌는 움직임은 0.2~0.3초에 끝내고 길어도 0.5초를 넘기지 않는다.",
+   "unit": "초(바뀌기 시작해 새 내용이 자리 잡을 때까지)",
+   "range": [
+    0.07,
+    0.5
+   ],
+   "evidence": [
+    {
+     "video": "35d4",
+     "median": 0.27,
+     "min": 0.13,
+     "max": 0.47,
+     "n": 11
+    },
+    {
+     "video": "439f",
+     "median": 0.23,
+     "min": 0.07,
+     "max": 0.3,
+     "n": 7
+    },
+    {
+     "video": "cd7c",
+     "median": 0.27,
+     "min": 0.2,
+     "max": 0.47,
+     "n": 6
+    }
+   ],
+   "machine": true,
+   "how": "시각 맞춤이 켜졌을 때 앱이 쓰는 전환 길이"
+  }
+ ],
+ "split": [
+  {
+   "name": "장면 길이",
+   "unit": "초",
+   "evidence": [
+    {
+     "video": "35d4",
+     "median": 2.38,
+     "min": 1.07,
+     "max": 5.87,
+     "n": 12
+    },
+    {
+     "video": "439f",
+     "median": 6.66,
+     "min": 0.47,
+     "max": 10.13,
+     "n": 8
+    },
+    {
+     "video": "cd7c",
+     "median": 4.33,
+     "min": 2.17,
+     "max": 18.13,
+     "n": 7
+    }
+   ],
+   "ratio": 2.8
+  },
+  {
+   "name": "전환 방식",
+   "unit": "회",
+   "evidence": [
+    {
+     "video": "35d4",
+     "밀기": 7,
+     "페이드": 3,
+     "확대": 1,
+     "하드컷": 0
+    },
+    {
+     "video": "439f",
+     "밀기": 0,
+     "페이드": 0,
+     "확대": 0,
+     "하드컷": 7
+    },
+    {
+     "video": "cd7c",
+     "밀기": 4,
+     "페이드": 0,
+     "확대": 2,
+     "하드컷": 0
+    }
+   ],
+   "ratio": null
+  },
+  {
+   "name": "자막 높이",
+   "unit": "화면 높이의 %(자막 상자 가운데)",
+   "evidence": [
+    {
+     "video": "35d4",
+     "median": 17.7
+    },
+    {
+     "video": "439f",
+     "median": 71.9
+    },
+    {
+     "video": "cd7c",
+     "median": 69.4
+    }
+   ],
+   "ratio": 4.1
+  },
+  {
+   "name": "줄 수의 중앙값",
+   "unit": "줄",
+   "evidence": [
+    {
+     "video": "35d4",
+     "median": 1
+    },
+    {
+     "video": "439f",
+     "median": 2
+    },
+    {
+     "video": "cd7c",
+     "median": 3
+    }
+   ],
+   "ratio": 3.0
+  },
+  {
+   "name": "글자가 나타나는 시간",
+   "unit": "초",
+   "evidence": [
+    {
+     "video": "35d4",
+     "median": 0.13
+    },
+    {
+     "video": "439f",
+     "median": 0.1
+    },
+    {
+     "video": "cd7c",
+     "median": 0.03
+    }
+   ],
+   "ratio": 4.0
+  },
+  {
+   "name": "자막이 머무는 시간",
+   "unit": "초",
+   "evidence": [
+    {
+     "video": "35d4",
+     "median": 1.6,
+     "min": 0.85,
+     "max": 2.55
+    },
+    {
+     "video": "439f",
+     "median": 5.2,
+     "min": 3.6,
+     "max": 6.4
+    },
+    {
+     "video": "cd7c",
+     "median": 4.03,
+     "min": 2.57,
+     "max": 5.33
+    }
+   ],
+   "ratio": 3.3
+  },
+  {
+   "name": "바탕의 밝기",
+   "unit": "HEX",
+   "evidence": [
+    {
+     "video": "35d4",
+     "value": "#F4EFE6"
+    },
+    {
+     "video": "439f",
+     "value": "#070E0E"
+    },
+    {
+     "video": "cd7c",
+     "value": "#EFEAE1"
+    }
+   ],
+   "ratio": null
+  },
+  {
+   "name": "강조색의 명암비",
+   "unit": "명암비",
+   "evidence": [
+    {
+     "video": "35d4",
+     "value": 2.9
+    },
+    {
+     "video": "439f",
+     "value": 7.8
+    },
+    {
+     "video": "cd7c",
+     "value": 13.8
+    }
+   ],
+   "ratio": 4.8
+  }
+ ]
+}

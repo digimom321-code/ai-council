@@ -65,13 +65,16 @@ R5Q_DEFAULT = {
                    "board": "", "board_line": "GPU 작업:", "board_fresh_min": 60,
                    "round_lock_dirs": [], "round_lock_fresh_min": 10, "round_lock_skip": []},
     "recipe_memory": {"enabled": {"default": False}, "top": 3, "recent_edits": 3},   # STEP 6-2 — 기본 끔(측정 뒤)
+    "video_sync": {"enabled": {"default": False},   # 회차 5U — 장면·자막·소리를 실제 말한 때에 맞춤(council_sync.py) · 기본 끔
+                   "chars_per_sec": 4.0, "tail": 0.3, "fade": 0.3, "max_rate_pct": 10, "late_ms": 200, "gap_db": -35, "gap_min": 0.25},
+    "style_rules": {"enabled": {"default": False}, "file": "style_rules_v1.json"},   # 회차 5U — 스타일 규칙 파일(council_style.py) · 기본 끔
     "render_timeout": 600,               # 렌더 1건 시간 상한(초) · 예산 10분
     "max_mb": 500,                       # 산출물 1건 크기 상한
     "media_check": {"blank_max": 0.5, "dur_tol": 0.6, "preview_px": 480},
     "video": {"sec": 10, "size": 1080, "voice": "ko-KR-SunHiNeural", "whisper_model": "base", "fps": 30},
     "pptx": {"pages": 5, "page_px": 960},
 }
-R5Q_FEATURES = ("recipe_memory", "placement")      # 호출자 features 로 이번 질의만 덮는 5Q 칸
+R5Q_FEATURES = ("recipe_memory", "placement", "video_sync", "style_rules")      # 호출자 features 로 이번 질의만 덮는 5Q 칸
 TOOL_PACKS = ("media", "3d", "sim")                # Engineers 도구형 팩
 TOOL_FORMS = ("video", "pptx")                     # Design 도구형 꼴
 NEEDS = {"media": ["ffmpeg"], "3d": ["blender", "ffmpeg"], "sim": ["python"],
@@ -1035,6 +1038,8 @@ def remote_pipeline(form, entry, gd, letter, job, where):
         if w2.get("where") != "remote":
             return dict(base, worker_where=w2.get("where"), err=w2.get("why", ""), mok=False, mdefects=["새PC 바쁨 — 렌더 안 함"])
         w2 = _sync_before(w2, hc)
+        if form == "video" and on(job, "video_sync"):   # 회차 5U — 값 칸을 실어 보냄(작업자는 호출 칸을 모른다)
+            entry = dict(entry, sync=_sync_conf(job))
         r = _remote_pipeline(form, entry, gd, letter, jid, w2, hc, base, t0)
         if w2.get("code_sync"):
             r["code_sync"] = w2["code_sync"]
@@ -1044,7 +1049,8 @@ def remote_pipeline(form, entry, gd, letter, job, where):
 def _remote_pipeline(form, entry, gd, letter, jid, where, hc, base, t0):
     st = os.path.join(local_media_root(), "remote_in", f"{jid}_{letter}")
     os.makedirs(st, exist_ok=True)
-    _ce()._w(os.path.join(st, "entry.json"), json.dumps(dict(code=entry.get("code") or "", script=entry.get("script") or ""), ensure_ascii=False))
+    _ce()._w(os.path.join(st, "entry.json"), json.dumps(dict(code=entry.get("code") or "", script=entry.get("script") or "",
+                                                             **({"sync": entry["sync"]} if entry.get("sync") else {})), ensure_ascii=False))
     rdir = f"~/council_worker/{jid}_{letter}_{form}"
     rc, out, err = ssh_call(where["ssh"], "push", dict(dir=rdir), stdin=base64.b64encode(_tar_dir(st)), timeout=300, hc=hc)
     if rc != 0:
@@ -1144,6 +1150,11 @@ def judge_media(ins, spec=None):
         bad.append(f"디코드 오류 {ins['err_lines']}줄")
     if (ins.get("size_mb") or 0) > float(conf("max_mb") or 500):
         bad.append(f"크기 {ins['size_mb']}MB > 상한")
+    if spec.get("sync"):                                # 회차 5U — 말 잘림 · 자막 시각 어긋남 · 자막 잔존
+        import council_sync
+        y = spec["sync"]
+        ins["sync"], b2 = council_sync.check(ins.get("duration"), y["speech"], y["cue"], y.get("starts"), y.get("conf"))
+        bad += b2
     return (not bad), bad
 
 
@@ -1239,7 +1250,7 @@ def parse_media_entries(text, form, cap):
     return out[:cap]
 
 
-def media_entry_prompt(role, task, n, form, assumed, recipe_block=""):
+def media_entry_prompt(role, task, n, form, assumed, recipe_block="", extra=""):
     vc = conf("video")
     pc = conf("pptx")
     if form == "video":
@@ -1254,6 +1265,7 @@ def media_entry_prompt(role, task, n, form, assumed, recipe_block=""):
     return ((role + "\n\n") if role else "") + (
         f"[브리프]\n{task}\n\n" + ("[가정한 것 — 브리프에 없어서 정함]\n" + "\n".join("- " + a for a in assumed) + "\n\n" if assumed else "")
         + (recipe_block + "\n\n" if recipe_block else "")
+        + (extra + "\n\n" if extra else "")
         + f"[출품] 이 브리프에 맞는 출품작 {n}점을 낸다 — 꼴: {spec}. 서로 다른 방향으로.\n"
         "★기존 로고·캐릭터·작품·브랜드를 본뜨지 않는다(본뜸은 실격). 브리프가 정하지 않은 것은 스스로 정하고 「가정:」 한 줄로 밝힌다.\n"
         "[내는 꼴 — 기계가 읽는다] 출품마다:\n### 출품 1 — <제목>\n<의도 한두 줄 · 가정: …>\n" + fmt
@@ -1291,13 +1303,14 @@ def parse_media_judge(text):
     return out
 
 
-def media_fix_prompt(role, task, g, form, notes):
+def media_fix_prompt(role, task, g, form, notes, extra=""):
     """결선 고침 1회 — 같은 꼴(영상 = html + 대본 · PPT = python)로 다시 낸다."""
     code = g.get("code") or ""
     blk = (f"```html\n{code}\n```\n```text\n{g.get('script', '')}\n```" if form == "video" else f"```python\n{code}\n```")
     fmt = ("```html\n<장면 HTML 전문>\n```\n```text\n<대본>\n```" if form == "video" else "```python\n<deck.pptx 를 만드는 스크립트 전문>\n```")
     return ((role + "\n\n") if role else "") + (
         f"[결선 — 고침 1회] 네 출품 「{g['title']}」이 결선에 올랐다. 아래 심사평·기계 점검을 반영해 한 번 고쳐 낸다(방향은 유지).\n[브리프]\n{task}\n"
+        + (extra + "\n" if extra else "") +
         f"[심사평]\n{notes}\n[기계 점검]\n{g.get('mcheck') or '—'}\n[원 출품]\n{blk}\n"
         f"[내는 꼴] ### 출품 1 — {g['title']} (고침)\n<고친 점 한 줄>\n{fmt}")
 
@@ -1339,9 +1352,10 @@ def align_script(script, segs):
     return out
 
 
-def tts(script, out_mp3, voice=None):
+def tts(script, out_mp3, voice=None, rate=""):
     """edge-tts(무료 · 온라인) → mp3. → (ok, sec, 쪽지)."""
-    rc, o, sec = _run([sys.executable, "-m", "edge_tts", "--voice", voice or conf("video")["voice"], "--text", script, "--write-media", out_mp3], 120)
+    rc, o, sec = _run([sys.executable, "-m", "edge_tts", "--voice", voice or conf("video")["voice"]]
+                      + ([f"--rate={rate}"] if rate else []) + ["--text", script, "--write-media", out_mp3], 120)
     return (rc == 0 and os.path.isfile(out_mp3)), sec, o[-160:]
 
 
@@ -1366,7 +1380,7 @@ def _cuda_dlls():
         pass
 
 
-def transcribe(path, model=None):
+def transcribe(path, model=None, words=False):
     """faster-whisper — GPU(cuda · int8_float16) 먼저, 안 되면 CPU(int8). → dict(text, segments, device, sec)."""
     t0 = time.time()
     model = model or conf("video").get("whisper_model") or "base"
@@ -1391,9 +1405,13 @@ def transcribe(path, model=None):
             key = (model, dev)
             if key not in _WH:
                 _WH[key] = WhisperModel(model, device=dev, compute_type=ct)
-            segs, info = _WH[key].transcribe(audio, language="ko", vad_filter=False)
+            segs, info = _WH[key].transcribe(audio, language="ko", vad_filter=False, **(dict(word_timestamps=True) if words else {}))
+            if words:                                   # 회차 5U — 단어 시각도
+                segs = list(segs)
+                wl = [(round(float(w.start), 3), round(float(w.end), 3), w.word) for s in segs for w in (s.words or [])]
             segs = [dict(start=round(s.start, 2), end=round(s.end, 2), text=s.text.strip()) for s in segs]
-            return dict(text=" ".join(s["text"] for s in segs).strip(), segments=segs, device=dev, sec=round(time.time() - t0, 1))
+            return dict(text=" ".join(s["text"] for s in segs).strip(), segments=segs, device=dev, sec=round(time.time() - t0, 1),
+                        **(dict(words=wl) if words else {}))
         except Exception as e:
             last = (last + " / " if last else "") + f"{dev}: {type(e).__name__}: {str(e)[:120]}"
             continue
@@ -1429,6 +1447,9 @@ def record_html(html_path, out_webm_dir, sec, size, timeout=180):
     return os.path.join(out_webm_dir, new[0]) if new else ""
 
 
+SUB_STYLE = "FontName=Malgun Gothic,FontSize=13,PrimaryColour=&H00F0EBE1,OutlineColour=&H00232A29,BorderStyle=1,Outline=2,MarginV=28"
+
+
 def compose_video(webm, mp3, srt_path, out_mp4, sec, fps=30):
     """녹화 + 음성 + 자막(번인) → mp4(h264 · 첫 0.4초 로딩 잘라냄). 자막 필터가 안 되면 자막 없이 다시."""
     ff = find_tool("ffmpeg")
@@ -1438,7 +1459,7 @@ def compose_video(webm, mp3, srt_path, out_mp4, sec, fps=30):
     tail = ["-t", str(sec), "-r", str(fps), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20"] + (["-c:a", "aac", "-b:a", "128k", "-af", "apad"] if mp3 else []) + [out_mp4]
     if srt_path and os.path.isfile(srt_path):
         d, f = os.path.split(srt_path)
-        sty = "FontName=Malgun Gothic,FontSize=13,PrimaryColour=&H00F0EBE1,OutlineColour=&H00232A29,BorderStyle=1,Outline=2,MarginV=28"
+        sty = SUB_STYLE
         rc, o, _ = _run(base + ["-vf", f"subtitles={f}:force_style='{sty}'"] + tail, 600, cwd=d)
         if rc == 0 and os.path.isfile(out_mp4):
             return True, "자막 번인"
@@ -1446,8 +1467,38 @@ def compose_video(webm, mp3, srt_path, out_mp4, sec, fps=30):
     return (rc == 0 and os.path.isfile(out_mp4)), ("자막 없이" if srt_path else "") + ("" if rc == 0 else f" · {o[-160:]}")
 
 
+def entry_extra(job, form):
+    """출품·고침 지시문에 덧붙이는 글(회차 5U) — 시각 맞춤 + 스타일 규칙. 둘 다 끄면 ''(바이트 같음)."""
+    out = []
+    if form == "video" and on(job, "video_sync"):
+        import council_sync
+        out.append(council_sync.brief(float(conf("video")["sec"]), _sync_conf(job)))
+    if form == "video" and on(job, "style_rules"):
+        import council_style
+        out.append(council_style.block(council_style.load(conf("style_rules").get("file"))))
+    return "\n\n".join(x for x in out if x)
+
+
+def style_check(job, gd, r):
+    """회차 5U — 스타일 규칙 파일로 출품을 잰 값(결함으로 세지 않고 심사 글에도 싣지 않는다 · gallery.json 의 style 칸에만)."""
+    import council_style
+    d = council_style.load(conf("style_rules").get("file"))
+    fit = ((r.get("check") or {}).get("scenes") or {}).get("fitted")
+    srt_p = os.path.join(gd, os.path.splitext(r["video"])[0] + ".srt")
+    return council_style.check(d, council_style.measure(os.path.join(gd, r["video"]), srt_p, float(conf("video_sync")["fade"]) if fit else None))
+
+
+def _sync_conf(job):
+    import council_sync
+    return council_sync.resolve(job)
+
+
 def video_pipeline(entry, gd, letter, job=None):
     """6-1 영상 길 — 대본 → 음성(edge-tts) → 장면 녹화(HTML · Playwright) → 받아쓰기 자막(faster-whisper · 대본 대조) → 렌더(ffmpeg) → 점검."""
+    sy = entry.get("sync") or (on(job, "video_sync") and _sync_conf(job))
+    if sy:                                              # 회차 5U — 시각 맞춤 길(기본 끔)
+        import council_sync
+        return council_sync.pipeline(entry, gd, letter, job, sy)
     vc = conf("video")
     sec, size = float(vc["sec"]), int(vc["size"])
     t0 = time.time()
