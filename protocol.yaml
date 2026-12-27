@@ -376,7 +376,7 @@ r5q:                      # 회차 5Q(2026-12-18 — 보고 _state/ROUND5Q_20261
     recent_edits: 3
   video_sync:             # 회차 5U — 장면·자막·소리를 실제 말한 때에 맞춤(council_sync.py) · 좌석이 장면 시작을 CSS 변수 --scene2 … 로 적고 앱이 채움 · 말이 넘치면 음성 +max_rate_pct 까지 · 그래도 넘치면 자르지 않고 결함 · 점검에 말 잘림·시각 어긋남·앞 자막 남음 · 호출 features.video_sync 로 이번 질의만
     enabled:
-      default: false      # 끔 = 5Q 와 같은 동작(지시문·FFmpeg 인자 바이트 같음)
+      default: true       # 12-27 사용자 결정으로 켬 · 끄면(false) 5Q 와 같은 동작(지시문·FFmpeg 인자 바이트 같음)
     chars_per_sec: 4.0    # 5Q 견본 8개의 초당 글자 수 중앙값(공백·부호 뺌 · 범위 3.68~4.47)
     tail: 0.3             # 말이 끝난 뒤 남기는 초
     fade: 0.3             # 장면 전환 길이(초)

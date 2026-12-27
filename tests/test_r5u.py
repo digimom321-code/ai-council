@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """회차 5U 회귀 — Design 영상 시각 맞춤(council_sync) · 스타일 규칙 파일(council_style). 실호출 0 · 좌석 0. 실행: python -X utf8 -B tests/test_r5u.py
 
-항목: ①끔(기본) = 5Q 와 같음 — 출품·고침 지시문 · 음성·합성 명령 인자의 SHA-256 이 fdf2f2c 의 값과 같음 · 덧붙는 글 '' · 작업자에 보내는 칸 그대로
+항목: ①끔 = 5Q 와 같음(시각 맞춤 기본은 켬) — 출품·고침 지시문 · 음성·합성 명령 인자의 SHA-256 이 fdf2f2c 의 값과 같음 · 덧붙는 글 '' · 작업자에 보내는 칸 그대로
       ②말한 때 — 시험 소리(쉼 2곳)에서 문장 3개의 시작·끝 · 쉼이 모자라면 빈 값 · 단어 시각으로 가짜 쉼을 거름
       ③자막·장면 시각 — 앞 자막은 다음 문장보다 먼저 끝남 · 장면 변수 채움 · 변수 없으면 「장면 시각 맞춤 안 됨」
       ④말 잘림 — 속도 상한 · 넘치면 자르지 않음 · 점검이 말 잘림·시각 어긋남·앞 자막 남음을 잡음 · 정상은 안 잡음
@@ -81,8 +81,9 @@ fp = fingerprints()
 check("① 끔 — 출품·고침 지시문 4종의 SHA-256 = fdf2f2c", all(fp[k] == BASE[k] for k in BASE if k != "args"), fp)
 check("① 끔 — 음성·합성 명령 인자의 SHA-256 = fdf2f2c", fp["args"] == BASE["args"], fp["args"])
 job0, job1 = dict(id="t", kind="design"), dict(id="t", kind="design", features=dict(video_sync=True, style_rules=True))
-check("① 기본값 — 두 칸 모두 끔 · 덧붙는 글 '' · 시각 맞춤 값 None", not M.on(job0, "video_sync") and not M.on(job0, "style_rules")
-      and M.entry_extra(job0, "video") == "" and S.resolve(job0) is None)
+joff = dict(job0, features=dict(video_sync=False))
+check("① 기본값 — 시각 맞춤 켬 · 스타일 규칙 끔 · 이번 질의에서 끄면 덧붙는 글 '' · 값 None", M.on(job0, "video_sync") and not M.on(job0, "style_rules")
+      and M.entry_extra(joff, "video") == "" and S.resolve(joff) is None and S.resolve(job0) is not None)
 check("① 켬이어도 PPT 에는 덧붙이지 않음", M.entry_extra(job1, "pptx") == "" and "--scene2" in M.entry_extra(job1, "video"))
 sent = {}
 _keep = (M.ssh_call, M._ce, M.local_media_root)
@@ -195,7 +196,7 @@ else:
 d = ST.load()
 check("⑥ 규칙마다 근거 영상 3개와 수치", d["rules"] and all(len(r["evidence"]) == 3 and len({e["video"] for e in r["evidence"]}) == 3
       and all(isinstance(e.get("median", e.get("value")), (int, float)) for e in r["evidence"]) for r in d["rules"]))
-blk = {ST.block(ST.load()) for _ in range(3)} | {M.entry_extra(dict(kind="design", features=dict(style_rules=True)), "video")}
+blk = {ST.block(ST.load()) for _ in range(3)} | {M.entry_extra(dict(kind="design", features=dict(style_rules=True, video_sync=False)), "video")}
 t = next(iter(blk))
 check("⑥ 좌석 글은 한 가지 · 「브리프가 먼저」 · 갈린 항목 이름 0", len(blk) == 1 and "브리프가 먼저" in t and not any("\n- " + s["name"] + ":" in t for s in d["split"]), t)
 rs = ST.check(d, dict(line_chars=16, lines=1, ground=90.0, scene_move=None))
