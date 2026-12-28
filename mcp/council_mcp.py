@@ -178,8 +178,9 @@ TOOLS = [
                 "design_mode": {"type": "string", "enum": ["prepro", "team", "contest"],
                                 "description": "(design · image·video) prepro = 영상 기획만, 텍스트 회의에서 종료. team = 팀 제작: 좌석들이 기획 회의 → 감독 통합 → 컷 분담 → 생성(로컬 모델·Codex 그림 도구) → 교차 검수·고침 → 합성으로 "
                                                "하나를 함께 만든다 · contest = 공모(좌석마다 따로). 비우면 image = team, video = contest"},
-                "studio": {"type": "object", "description": "(design) 기획만 {aspect, total 완성 길이 초, phase, authors} · 팀 제작 {aspect 1:1|9:16|16:9 · shots 컷 수 1~6 · sec 컷당 초 2~5} — 비우면 브리프 낱말과 기본값",
+                "studio": {"type": "object", "description": "(design) 기획만 {aspect, total 완성 길이 초, phase, authors, topic} · 팀 제작 {aspect 1:1|9:16|16:9 · shots 컷 수 1~6 · sec 컷당 초 2~5} — 비우면 브리프 낱말과 기본값",
                            "properties": {"aspect": {"type": "string", "enum": ["1:1", "9:16", "16:9"]}, "total": {"type": "number", "minimum": 1, "maximum": 180},
+                                          "topic": {"type": "string", "maxLength": 120, "description": "공개 조사어. 지정하면 이 주제로만 Perplexity 추가 조사"},
                                           "phase": {"type": "string", "enum": ["pitch", "review"], "description": "초안 회의 또는 수정안 재심"},
                                           "authors": {"type": "string", "description": "재심에서 제외할 작성 좌석 이름을 +로 구분"},
                                           "shots": {"type": "integer"}, "sec": {"type": "integer"}}},

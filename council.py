@@ -448,7 +448,7 @@ def main(argv=None):
     p.add_argument("--pack", default="", help="(engineers) 분야 팩 — coding·analysis·media·3d·sim")
     p.add_argument("--design-form", default="", help="(design) 산출 꼴 — svg·html·video·pptx·image")
     p.add_argument("--design-mode", default="", help="(design · image·video) prepro(영상 기획만, 미디어 생성 없음) · team(팀 제작 — 좌석들이 나눠 맡아 함께) · contest(공모)")
-    p.add_argument("--studio", default="", help="(design) 기획만 aspect=9:16,total=9.5 · 재심은 phase=review,authors=claude+codex 추가 · 팀 제작 aspect=9:16,shots=4,sec=4")
+    p.add_argument("--studio", default="", help="(design) 기획만 aspect=9:16,total=9.5 · 재심은 phase=review,authors=claude+codex 추가 · 공개 주제는 topic=낱말 · 팀 제작 aspect=9:16,shots=4,sec=4")
     p.add_argument("--design-out", default="", help="(회차 5S · design) 최우수작 채택본을 더 둘 폴더(있는 파일은 덮지 않음)")
     p.add_argument("--features", default="", help="이번 질의만 기능 켬·끔 — 예 apply=false,expert=off,review_full=on")
     p.add_argument("--wait", action="store_true")

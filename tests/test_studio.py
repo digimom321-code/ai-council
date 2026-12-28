@@ -150,14 +150,18 @@ def answer(key, q, ws):
     stage = (re.search(r"합의부 Design 팀 제작 — ([^\]]+)\]", q) or [0, "?"])[1]
     CALLS.append(dict(seat=key, stage=stage, q=q, ws=ws, files=sorted(os.listdir(ws)) if ws and os.path.isdir(ws) else []))
     if "Design 기획만" in q:
+        camera = {} if MODE.get("no_cam") else dict(start="전경", parallax="둘의 속도차", target="등대", reject="이동 끊김")
+        if "공개 주제 조사" in q:
+            url = "file:///invalid" if MODE.get("no_source") else "https://example.org/archive"
+            return js(dict(sources=[dict(title="시설 기록", url=url, feature="흰 탑", limit="시점 미확인")]))
         if "감독 결정" in q:
             return js(dict(title="파도", choice="B", why="움직임", reject="빛은 시선을 뺏음", brand="형태", new_art="전경", fixed="색",
                            post="마크", test="무음 시사", fallback="하나 줄임",
                            beats=[dict(start_ms=0, end_ms=2000, action="비", camera="고정", sound="무음"),
                                   dict(start_ms=MODE.get("start", 2000), end_ms=9500, action="빛", camera="하강", sound="북")]))
         if "독립 반론" in q or "수정안 재심" in q:
-            return js(dict(verdict=MODE.get("verdict", "pass"), sees="비와 빛", risk="수평선", test="작게 본다"))
-        return js(dict(idea="등대", handoff="대비", drop="장식", risk="파도"))
+            return js(dict(camera=camera, verdict=MODE.get("verdict", "pass"), sees="비와 빛", risk="수평선", test="작게 본다"))
+        return js(dict(camera=camera, idea="등대", handoff="대비", drop="장식", risk="파도"))
     if stage in MODE.get("dead", {}).get(key, ()):
         return "죄송하지만 할 수 없습니다."
     if "자료 조사" in stage:
@@ -306,6 +310,25 @@ st, d, j, g = ask(**dict(PRE, studio=dict(phase="review", authors="claude+codex+
 check("① 남은 심사자가 한 명이면 호출도 하지 않음", j["_dsg"]["status"] == "보완 필요" and not j.get("seat_calls"))
 check("① 틀린 단계·제외자 거절", all(ask(**dict(PRE, studio=ss))[0] == 400 for ss in
                                 (dict(phase="other"), dict(phase="review", authors="unknown"), dict(authors="gemini"))))
+STUDY = dict(REV, studio=dict(REV["studio"], topic="전통 건축"))
+reset()
+st, d, j, g = ask(**STUDY)
+extra = [v for v in CALLS if "공개 주제 조사" in v["q"]]
+check("① 촬영의 시차·자료의 출처와 한계 분리", st == 200 and len(j["seat_calls"]) == 3 and "둘의 속도차" in j["final_md"]
+      and "https://example.org/archive" in j["final_md"] and "시점 미확인" in j["final_md"] and not FakeComfy.graphs)
+check("① 검색 전용 질의는 공개 주제만", len(extra) == 1 and extra[0]["seat"] == "pplx" and "전통 건축" in extra[0]["q"]
+      and "등대 로고" not in extra[0]["q"] and not extra[0]["files"])
+reset(no_cam=True, no_source=True)
+_, _, j, _ = ask(**STUDY)
+check("① 미완성 촬영표·로컬 파일 주소는 통과 불가", "촬영 설계 누락" in j["final_md"] and "원문 주소" in j["final_md"]
+      and "file:///" not in j["final_md"] and j["_dsg"]["status"] == "보완 필요")
+reset()
+_, _, j, _ = ask(**dict(REV, studio=dict(total=15, phase="review", authors="claude+pplx", topic="전통 건축")))
+check("① 자료 담당을 제척하면 조사도 생략하고 알림", not any(v["seat"] == "pplx" for v in CALLS)
+      and "작성자로 제척" in j["final_md"] and j["_dsg"]["status"] == "보완 필요")
+check("① 공개 주제 경로·주소·여러 줄 거절", all(ask(**dict(PRE, studio=dict(topic=val)))[0] == 400
+      for val in ("https://example.org", "user@example.org", "one\\two", "one\ntwo", "a"*121)))
+check("① 기획 전용 입력이 공모·제작으로 넘어가지 않음", ask(question="릴스", design_mode="team", studio=dict(total=15))[0] == 400)
 i4 = P(question="등대", design_form="image", studio=dict(shots="99", sec="x", aspect="16:9"))["studio"]
 check("① 컷 수 상한 6 · 숫자가 아니면 기본값", i4["shots"] == 6 and i4["sec"] == 4 and i4["aspect"] == "16:9", i4)
 

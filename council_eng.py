@@ -236,7 +236,11 @@ def unpack_bundle(bundle, dest, max_mb=60):
 def prepare(d, kinfo):
     """api_ask 고리(1) — engineers·design 몸통 검사 · 첨부 묶음 풀기(Drive 밖). → (몸통, 정보 dict). 아니면 (d, {})."""
     k = str((kinfo or {}).get("kind_used") or "")
-    if str(d.get("design_mode") or "").strip().lower() == "prepro":
+    studio = d.get("studio") if isinstance(d.get("studio"), dict) else {}
+    plan_only = str(d.get("design_mode") or "").strip().lower() == "prepro"
+    if k == "design" and not plan_only and {"phase", "total", "authors", "topic"}.intersection(studio):
+        raise ValueError("영상 기획 전용 항목입니다. design_mode=prepro로 보내 주세요.")
+    if plan_only:
         if k != "design":
             raise ValueError("기획만은 kind=design 전용입니다.")
         import council_preproduction as PRE

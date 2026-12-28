@@ -4332,7 +4332,8 @@ footer{margin-top:60px;font-size:11.5px;color:var(--sub);
         비율 <select id="k-asp" title="영상 기획과 팀 제작에서 쓴다"><option value="">알아서</option><option>1:1</option><option>9:16</option><option>16:9</option></select>
         <span id="k-pre" hidden>총 <input id="k-total" aria-label="영상 전체 길이(초)" type="number" min="1" max="180" step="0.001" value="10" style="width:5em">초 <select id="k-planphase" aria-label="기획 단계"><option value="pitch">새 기획</option><option value="review">수정안 재심</option></select>
         <span id="k-exclude" hidden>작성 좌석 제외 <input id="k-authors" aria-label="재심에서 제외할 좌석" placeholder="예: claude+codex" style="width:9em"></span>
-        · 텍스트 회의에서 종료 · 생성 없음</span>
+        <label>공개 조사어 <input id="k-topic" maxlength="120" placeholder="선택 · 공개 낱말만" title="입력 시 Perplexity에 공개 조사어만 따로 질의합니다. 비공개 정보는 입력하지 마세요." style="width:12em"></label>
+        · Gemini 촬영 설계 · Perplexity 반증 · 미디어 생성 없음</span>
         <span id="k-contest">출품 <select id="k-ent" title="좌석당 출품 수"><option>1</option><option selected>2</option><option>3</option></select> · 점수 = 심사 5항(25점)</span></span>
       <span id="klegal">편성 <select id="k-lform" title="편성 꼴"><option value="civil">민사(원고 vs 피고)</option><option value="criminal">형사(검사 vs 변호인)</option><option value="admin">행정(원고 vs 행정청)</option></select>
         우리 편 <select id="k-lside" title="부른 쪽 편 — 결론의 대응전략을 이 편 기준으로"><option value="양쪽">양쪽</option><option value="원고">원고·검사</option><option value="피고">피고·변호인</option></select>
@@ -4619,6 +4620,8 @@ async function go(){
       if($('#k-planphase').value==='review'){
         body0.studio.phase='review';body0.studio.authors=$('#k-authors').value.trim();
       }
+      const topic=$('#k-topic').value.trim();
+      if(topic)body0.studio.topic=topic;
       delete body0.entries;delete body0.parent;
     }
   }
