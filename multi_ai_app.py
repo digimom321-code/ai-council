@@ -4045,6 +4045,7 @@ PAGE = r"""<!DOCTYPE html>
 <!-- 회차 5K — 외부 CDN·글꼴 0: 마크다운·거르개·코드 강조는 이 서버 /static/vendor(판·SHA 는 docs) · 글꼴은 설치된 것(맑은 고딕) -->
 <link rel="stylesheet" href="/static/vendor/hljs-github.min.css">
 <link rel="stylesheet" href="/static/council_render.css">
+<link rel="stylesheet" href="/static/design_tools.css">
 <script src="/static/vendor/marked.min.js"></script>
 <script src="/static/vendor/purify.min.js"></script>
 <script src="/static/vendor/highlight.min.js"></script>
@@ -4330,7 +4331,7 @@ footer{margin-top:60px;font-size:11.5px;color:var(--sub);
       <span id="keng">대상 <input id="k-target" size="34" placeholder="서버 경로(비우면 첨부 파일 · 빈 폴더)" title="고칠 저장소·폴더·파일 — 합의부는 사본만 고친다(원 저장소 쓰기 0)">
         검증 명령 <input id="k-vcmd" size="26" placeholder="예) python -m pytest -q" title="대상 뿌리에서 돈다 · 비우면 분야 팩 기본">
         <select id="k-pack" title="분야 팩"><option value="coding">코딩</option><option value="analysis">공학 분석</option><option value="media">영상</option></select></span>
-      <span id="kdsg">산출 꼴 <select id="k-form"><option value="">브리프대로</option><option value="svg">SVG(아이콘·로고)</option><option value="html">HTML(카드·화면 한 장)</option><option value="image">이미지(생성)</option><option value="video">영상</option></select>
+      <span id="kdsg">산출 꼴 <select id="k-form" aria-label="산출 꼴"><option value="">브리프대로</option><option value="svg">SVG(아이콘·로고)</option><option value="html">HTML(카드·화면 한 장)</option><option value="image">이미지(생성)</option><option value="video">영상</option><option value="pptx">발표 자료(PPTX)</option></select>
         방식 <select id="k-dmode" title="기획만 = 영상 제안과 반론에서 종료. 생성 없음 · 원화 한 장 = agy 구독으로 새 그림과 독립 검수 · 팀 제작 = 좌석들이 기획·감독·컷 분담·검수를 나눠 맡아 이미지·영상 하나를 함께 만든다(이미지·영상만) · 공모 = 좌석마다 따로 출품해 겨룬다"><option value="">알아서</option><option value="prepro">영상 기획만</option><option value="keyart">agy 원화 한 장</option><option value="team">팀 제작</option><option value="contest">공모</option></select>
         비율 <select id="k-asp" title="영상 기획, 원화와 팀 제작에서 쓴다"><option value="">알아서</option><option>1:1</option><option>9:16</option><option>16:9</option></select>
         <span id="k-pre" hidden>총 <input id="k-total" aria-label="영상 전체 길이(초)" type="number" min="1" max="180" step="0.001" value="10" style="width:5em">초 <select id="k-planphase" aria-label="기획 단계"><option value="pitch">새 기획</option><option value="review">수정안 재심</option></select>
@@ -4349,6 +4350,22 @@ footer{margin-top:60px;font-size:11.5px;color:var(--sub);
       <button class="gear" id="kmore" type="button" title="좌석·모델·검토·제한시간">자세히 ▸</button>
       <div id="kinfo"></div>
     </div>
+    <section id="design-tools" aria-label="Design 도구 준비" hidden>
+      <div class="dt-top">
+        <strong>도구 준비</strong>
+        <select id="dt-task" aria-label="도구 추천 기준" title="추천만 바뀝니다. 제작 방식은 위에서 선택하세요.">
+          <option value="auto">작업 자동 판별</option><option value="blog">블로그</option>
+          <option value="vlog">촬영 편집</option><option value="promo">홍보 영상</option>
+          <option value="post">게시 전 검토</option><option value="general">일반 디자인</option>
+        </select>
+        <button id="dt-check" type="button" title="현재 설명과 선택 항목만 합의부 서버에서 검사합니다. 자료 첨부나 회의는 없습니다.">입력 내용으로 점검</button>
+        <span id="dt-kind">선택 항목만 확인</span>
+      </div>
+      <details id="dt-details">
+        <summary><span id="dt-summary" role="status" aria-live="polite">준비 상태 확인</span></summary>
+        <div id="dt-body"></div>
+      </details>
+    </section>
     <textarea id="q" placeholder="질문을 입력하세요. 예) 선하증권의 물권적 효력에 관한 대법원 판례의 흐름을 정리해줘."></textarea>
     <div class="controls">
       <span id="chips" class="k-adv"></span>
@@ -4618,6 +4635,7 @@ async function go(){
   if(KIND==='engineers'){const tg=$('#k-target').value.trim(),vc=$('#k-vcmd').value.trim();   // 회차 5M — 대상(경로 · 비우면 첨부) · 검증 명령 · 분야 팩
     if(tg)body0.target=tg;if(vc)body0.verify_cmd=vc;body0.pack=$('#k-pack').value;}
   if(KIND==='design'){if($('#k-form').value)body0.design_form=$('#k-form').value;body0.entries=+$('#k-ent').value;
+    if($('#dt-task').value!=='auto')body0.design_task=$('#dt-task').value;
     if($('#k-dmode').value)body0.design_mode=$('#k-dmode').value;if($('#k-asp').value)body0.studio={aspect:$('#k-asp').value};
     if(body0.design_mode==='keyart'){
       body0.design_form='image';delete body0.entries;delete body0.parent;
@@ -4641,6 +4659,7 @@ async function go(){
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body0)});
   const d=await r.json();
+  if(d.design_tools&&KIND==='design')window.designTools?.submitted(d.design_tools);
   if(d.error){alert(d.error);$('#go').disabled=false;$('#go').textContent='질의 개시';return}
   // 심층 조사 + 제한 30분 미만이면 경고 한 줄(차단은 하지 않음) — 회차 4A
   const tsec=+$('#timeout').value,cm=($('#t-codex-mode')||{}).value||'fast';
@@ -5168,16 +5187,29 @@ function kindSet(k){
   a.classList.toggle('kind-engineers',k==='engineers');a.classList.toggle('kind-design',k==='design');   // 회차 5M
   a.classList.toggle('kind-legal',k==='legal');if(k==='legal')legalEst();                                 // 회차 5N
   document.querySelectorAll('#kindbar .kb').forEach(b=>b.classList.toggle('sel',b.dataset.k===k));
+  window.designTools?.select(k==='design');
   kindInfo();
 }
 async function kindInfo(){
   const el=$('#kinfo');if(!KIND){el.textContent='';return}
+  if(KIND==='design'){
+    const mode=$('#k-dmode').value;
+    el.textContent=({
+      prepro:'기획과 반론을 글로 검토합니다. 그림·영상·음향을 만들지 않습니다.',
+      keyart:'별도 의뢰한 원화 한 장만 그립니다. 검수 전 자동 채택하지 않습니다.',
+      team:'팀 제작은 실제 생성과 검수를 포함합니다. 기획만 하려면 방식을 바꾸세요.',
+      contest:'좌석별 출품과 심사를 진행합니다. 출품 형식과 자동 채택 설정을 확인하세요.'
+    })[mode]||'산출 꼴과 방식은 브리프에 따라 정합니다. 제작 전 기획은 「영상 기획만」을 선택하세요.';
+    return;
+  }
+  const requested=KIND;
   try{const d=await (await fetch('/api/kinds?kind='+KIND+'&depth='+KDEPTH)).json();
+    if(KIND!==requested)return;
     const x=(d.kinds||[]).find(v=>v.kind===KIND)||{};
     el.textContent=(x.desc||'')+' · '+(d.estimate||'');
     if(d.r5s&&d.r5s.pseudo_default===false&&!window._r5sPz){window._r5sPz=1;const s=$('#k-lpz');   // 회차 5S — 가명화 기본값을 규약 값(끔)에 맞춘다(한 번만 · 그 뒤 고른 값 유지)
       if(s){s.value='0';s.title='기본 끔 — 켜면 외부 좌석에는 가명본만 가고 복원표는 이 기기에 남는다';if(s.options[1])s.options[1].textContent='끔';}}
-  }catch(e){el.textContent='예상 — 읽기 실패';}
+  }catch(e){if(KIND===requested)el.textContent='예상 — 읽기 실패';}
 }
 // 회차 5N — Legal 예상 1줄(첫 실행 — 계산값 · 서버 council_legal.estimate 와 같은 셈)
 function syncDesignMode(){
@@ -5192,10 +5224,15 @@ function syncDesignMode(){
     form.value=planning?'video':'image';
   }else if(form.disabled){form.value=form.dataset.before||'';}
   form.disabled=planning||drawing;
+  if(KIND==='design'){kindInfo();window.designTools?.preview();}
 }
 $('#k-dmode').addEventListener('change',syncDesignMode);
 $('#k-planphase').addEventListener('change',syncDesignMode);
 syncDesignMode();
+const designScript=document.createElement('script');
+designScript.src='/static/design_tools.js';
+designScript.onload=()=>window.designTools.select(KIND==='design');
+document.head.append(designScript);
 function legalEstN(){const rep=+$('#k-lrep').value,ap=$('#k-linst').value==='appeal';
   if($('#k-lmode').value==='review')return{calls:3,lo:5,hi:15};
   const calls=1+rep*(8+(ap?4:0))+1,st=1+(5+(ap?2:0))*Math.max(1,Math.floor((rep+1)/2))+1;return{calls,lo:Math.round(st*3*0.6),hi:Math.round(st*3*1.4)};}
@@ -5566,6 +5603,19 @@ def api_ask():
         seat_src[k] = src
     for k in eng:
         seat_src.setdefault(k, {"model": "기본값", "effort": "기본값"})
+    _design_tools = None
+    if _kinfo.get("kind_used") == "design":
+        # Re-evaluate on the server before creating a job. A preview is never authority.
+        import council_design_tools as DT
+        try:
+            _design_tools = DT.prepare(d, _r5m, dict(kind="design", engines=eng, cfg=jobcfg,
+                                                       limits=mx["limits"], features=mx["features"]))
+        except (ValueError, TypeError):
+            return jsonify(error="Design 작업과 호출 한도를 확인하세요."), 400
+        # Existing key-art requests with too few reviewers keep their no-call hold report.
+        if _design_tools["blocked"] and _design_tools["missing"] != ["art_seats"]:
+            return jsonify(error=_design_tools["summary"] + " · " + " ".join(_design_tools["fixes"]),
+                           design_tools=_design_tools), 409
     refresh_extra_env((jobcfg.get("claude") or {}).get("mcpdir", ""))
 
     ws_id = d.get("ws") or ""
@@ -5608,6 +5658,8 @@ def api_ask():
                             _kind_qhead=((d["_kind_role"].strip() + "\n\n[질문]\n") if d.get("_kind_role") else ""), _r5l_prec=_kprec)
     if _r5m:
         JOBS[job_id]["_r5m"] = _r5m
+    if _design_tools:
+        JOBS[job_id]["_design_tools"] = _design_tools
     if _r5n:
         CL.attach(JOBS[job_id], _r5n)
     _so = CX.synth_opt(d) if CX.master() else ""                          # 회차 5S — 종합·검증대장·사회자를 맡을 엔진(호출 칸 synth_engine · 빈 값 = 값 칸 r5s.synth.engine = Claude)
@@ -5669,6 +5721,7 @@ def api_ask():
     if _ul:                                                                    # 회차 5O — 부르기 전 응답에도 1줄(조정이 있을 때만 칸)
         JOBS[job_id]["_usage_line"] = _ul
     return jsonify(job=job_id, settings=JOBS[job_id]["settings"], mode=mx["mode"],
+                   **({"design_tools": _design_tools} if _design_tools else {}),
                    **({"usage_line": _ul} if _ul else {}),
                    level=CM.level_of(JOBS[job_id]), level_ko=CM.level_label(JOBS[job_id]),
                    run_dir=JOBS[job_id].get("run_dir", ""), seats=eng,
@@ -6297,6 +6350,18 @@ def gallery_file(run_id, name):
     if not got:
         return jsonify(error="없는 파일"), 404
     return Response(got[0], mimetype=got[1])
+
+
+@app.post("/api/design_tools")
+def api_design_tools():
+    """Read-only. Never pass a submitted path, command, URL or project into a check."""
+    import council_design_tools as DT
+    if (request.content_length or 0) > 100000:
+        return jsonify(error="준비 확인에는 짧은 설명만 보낼 수 있습니다."), 413
+    try:
+        return jsonify(DT.preview(request.get_json(silent=True)))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
 
 
 @app.get("/api/media_doctor")

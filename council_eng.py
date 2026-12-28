@@ -1562,6 +1562,21 @@ def _capture_main(jp):
 
 
 def dsg_run(job):
+    import council_design_tools as DT
+    info = job.get("_r5m") or {}
+    ready = job.get("_design_tools")
+    if ready is None:
+        ready = job["_design_tools"] = DT.prepare(job, info, job)
+    job.setdefault("stages", []).append(dict(name="Design 도구 준비", ran="확인", sec=ready["elapsed_ms"] / 1000,
+                                             note=ready["summary"]))
+    if ready["blocked"] and ready["missing"] != ["art_seats"]:
+        raise ValueError(ready["summary"] + " · " + " ".join(ready["fixes"]))
+    _dsg_run_prepared(job)
+    if job.get("final_md"):
+        job["final_md"] = job["final_md"].rstrip() + "\n" + DT.summary_md(ready)
+
+
+def _dsg_run_prepared(job):
     info = job.get("_r5m") or {}
     if info.get("design_mode") == "keyart":
         import council_art as ART
@@ -1588,7 +1603,8 @@ def dsg_run(job):
     media = form in ("video", "pptx")                                     # 회차 5Q — 도구형 꼴(영상·PPT) · 그 밖 꼴은 바이트 같음
     if media:
         import council_media as CMED
-        where = CMED.place("design", form, doc=CMED.doctor_load(), job=job)
+        from council_design_tools import placement_doc
+        where = CMED.place("design", form, doc=placement_doc(job, form), job=job)
         if where.get("where") == "remote" and not CMED.design_remote_ok(where):   # COUNCIL-1S — 윈도 작업자(새PC)면 그 기기의 같은 파이프라인
             where = dict(where, where="none", why=where.get("why", "") + " — Design 렌더는 부른 기기에서만(다른 기기 렌더 = Engineers 작업자 길)")
         rb = CMED.recipe_block(job, form)
@@ -2013,6 +2029,8 @@ def r5m_meta(job):
         out["engineers"] = job["_eng"]
     if job.get("_dsg"):
         out["design"] = job["_dsg"]
+    if job.get("_design_tools"):
+        out["design_tools"] = job["_design_tools"]
     if job.get("_relay_deferred"):
         out["relay_after_late"] = job["_relay_deferred"]
     return out

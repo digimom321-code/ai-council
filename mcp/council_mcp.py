@@ -173,6 +173,8 @@ TOOLS = [
                 "need_vram_gb": {"type": "number", "description": "(회차 5Q · engineers 도구형) 필요한 GPU 메모리(GB) — 이 기기보다 크면 대형 메모리 기기(ATOM) 작업자 · 법학AI학습이 쓰는 중이면 기다리거나 낮춤"},
                 "verify_expect": {"type": "array", "items": {"type": "object"},
                                   "description": "(회차 5M · analysis) [{name, value, tol}] — 검증 명령 출력의 「name = 값」을 대조"},
+                "design_task": {"type": "string", "enum": ["auto", "general", "blog", "vlog", "promo", "post"],
+                                "description": "도구 추천 기준만 설정. 먼저 council_kinds(design_tools={...})로 확인 가능."},
                 "design_form": {"type": "string", "enum": ["svg", "html", "video", "pptx", "image"],
                                 "description": "(회차 5M·5Q · design) 산출 꼴 — 비우면 브리프 낱말로 · video = 장면 HTML + 대본 → 음성·자막·ffmpeg 합성 영상 · pptx = python-pptx 발표 양식 · image = 생성 이미지(팀 제작)"},
                 "design_mode": {"type": "string", "enum": ["prepro", "keyart", "team", "contest"],
@@ -284,12 +286,18 @@ TOOLS = [
     },
     {
         "name": "council_kinds",
-        "title": "합의부 종류 보기·호출 판단",
+        "title": "합의부 종류 보기·호출 판단·Design 도구 확인",
         "description": ("회차 5L — 읽기 전용(좌석 호출 0 · 언어모델 0). 종류 목록(쓸 수 있는지 · 이런 때·쓰지 않는 때 · 종류별 최근 소요 통계 · 깊이 선택지) · "
                         "question 을 주면 낱말 규칙 후보 1~2개(참고용 — 고르는 것은 부르는 에이전트) · decide 를 주면 호출 판단표 "
                         "(되돌림 reversible 예/아니오/비용 큼 · 범위 scope 파일 1/과제/여러 창/사람 · 중요도 stakes 낮음/보통/높음 · 노력 effort) → "
                         "「부르지 않음 — 스스로 정하고 원장 1줄」·「선례 따름 — <id>」·「빠른 2좌석」·「정식 소집(심화·심층)」 + 사유. " + KIND_GUIDE),
         "inputSchema": {"type": "object", "properties": {
+            "design_tools": {"type": "object", "additionalProperties": False,
+                             "description": "Design 도입 점검 전용. 설명·자료를 보내지 않고 실행 서버의 필수 도구와 후보를 확인한다.",
+                             "properties": {
+                                 "design_task": {"enum": ["auto", "general", "blog", "vlog", "promo", "post"], "type": "string"},
+                                 "design_form": {"enum": ["svg", "html", "image", "video", "pptx"], "type": "string"},
+                                 "design_mode": {"enum": ["prepro", "keyart", "team", "contest"], "type": "string"}}},
             "question": {"type": "string", "description": "고를 질문(주면 suggest 후보)"},
             "decide": {"type": "object", "description": "호출 판단표 입력 {reversible, scope, stakes, effort, question, track}"}},
             "required": []},
@@ -390,7 +398,7 @@ def tool_ask(a):
     _ensure()
     body = {k: a[k] for k in ("question", "files", "folder", "seat_cfg", "author_company",
                               "exclude_reason", "timeout", "limits", "features", "level") if a.get(k) not in (None, "", [], {})}
-    for k in ("target", "verify_cmd", "pack", "verify_expect", "design_form", "design_mode", "studio", "entries", "assumed", "legal", "media_spec", "need_vram_gb") \
+    for k in ("target", "verify_cmd", "pack", "verify_expect", "design_form", "design_mode", "design_task", "studio", "entries", "assumed", "legal", "media_spec", "need_vram_gb") \
             + (("expert", "synth_engine", "design_out") if R5S else ()):     # 회차 5M · 5N(legal) · 5S(전문가 팩·종합 엔진·채택본 폴더) — 준 칸만
         if a.get(k) not in (None, "", [], {}):
             body[k] = a[k]
@@ -422,6 +430,8 @@ def tool_ask(a):
     if st != 200 or not d.get("job"):
         raise RuntimeError(f"/api/ask {st} — {d.get('error') or d}")
     head = [d["attach_partial_line"]] if d.get("attach_partial_line") else []        # 회차 5J — 첨부 부분 전달(먼저)
+    if d.get("design_tools"):
+        head.append(d["design_tools"]["summary"])
     if not kind:
         head.append(NO_KIND_LINE)                       # 회차 5L — kind 없음 = 종전 동작 + 안내 1줄
     elif d.get("kind_note"):
@@ -579,6 +589,18 @@ def tool_resolve(a):
 def tool_kinds(a):
     """회차 5L — 종류 목록·통계·고르기 후보·호출 판단표(읽기 전용 · 서버가 안 닿으면 이 파일의 표만)."""
     import urllib.parse
+    if "design_tools" in a:
+        opts = a["design_tools"]
+        spec = next(t for t in TOOLS if t["name"] == "council_kinds")
+        props = spec["inputSchema"]["properties"]["design_tools"]["properties"]
+        if (set(a) != {"design_tools"} or not isinstance(opts, dict)
+                or any(k not in props or v not in props[k]["enum"] for k, v in opts.items())):
+            raise ValueError("design_tools에는 작업·산출물·방식만 단독으로 입력하세요.")
+        _ensure()
+        st, d = _http("POST", "/api/design_tools", opts)
+        if st != 200:
+            raise RuntimeError(f"Design 도구 점검 미확인 (HTTP {st})")
+        return d
     q = str(a.get("question") or "").strip()
     try:
         _ensure()

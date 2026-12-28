@@ -180,7 +180,8 @@ def cmd_ask(a):
     if a.level:
         body["level"] = a.level                 # 회차 5F — 서버가 확인(모르는 값 = 400)
     for arg, key in (("expert", "expert"), ("synth_engine", "synth_engine"), ("target", "target"), ("verify_cmd", "verify_cmd"),
-                     ("pack", "pack"), ("design_form", "design_form"), ("design_mode", "design_mode"), ("design_out", "design_out")):     # 회차 5S — 준 칸만(안 주면 몸통 그대로)
+                     ("pack", "pack"), ("design_form", "design_form"), ("design_mode", "design_mode"),
+                     ("design_task", "design_task"), ("design_out", "design_out")):
         v = (getattr(a, arg, "") or "").strip()
         if v:
             body[key] = _abs(v) if key in ("target", "design_out") else v
@@ -202,7 +203,8 @@ def cmd_ask(a):
         return 1
     jid = d["job"]
     print(json.dumps({"id": jid, "mode": d.get("mode"), "seats": d.get("seats"), "run_dir": d.get("run_dir"),
-                      "pplx_auto": d.get("pplx_auto"), "seat_cfg": d.get("seat_cfg"), "excluded": d.get("excluded")},
+                      "pplx_auto": d.get("pplx_auto"), "seat_cfg": d.get("seat_cfg"), "excluded": d.get("excluded"),
+                      **({"design_tools": d["design_tools"]} if d.get("design_tools") else {})},
                      ensure_ascii=False))
     if not a.wait:
         return 2
@@ -416,6 +418,41 @@ def cmd_seats(a):
     return 0
 
 
+def cmd_design_tools(a):
+    """The default preview stays on this computer, including when the server is remote."""
+    import council_design_tools as DT
+    data = dict(design_form=a.design_form, design_mode=a.design_mode, design_task=a.design_task)
+    if a.server:
+        if a.question:
+            print("서버 점검에는 설명을 보내지 않습니다. 작업과 방식만 선택하세요.", file=sys.stderr)
+            return 1
+        if not _alive():
+            print("실행 중인 합의부 서버가 없습니다. --server를 빼면 이 기기에서만 확인합니다.", file=sys.stderr)
+            return 1
+        status, d = _http("POST", "/api/design_tools", data)
+        if status != 200:
+            print(d.get("error") or "서버의 도구 점검 기능을 확인하세요.", file=sys.stderr)
+            return 1
+    else:
+        d = DT.preview(dict(data, question=a.question))
+    if a.json:
+        print(json.dumps(d, ensure_ascii=False))
+    else:
+        print(d["summary"])
+        for required, label in ((True, "필수"), (False, "선택")):
+            group = [r["name"] + " (" + r["label"] + ")" for r in d["tools"] if r["required"] == required]
+            if group:
+                print(label, " · ".join(group))
+        for line in d["fixes"] + d["notes"] + d["examples"]:
+            print("  " + line)
+        gap = d["discovery"]
+        if gap["clients"]:
+            print("작업 창 확인 기록", gap["checked"], "·",
+                  ", ".join(c["name"] + " (" + c["evidence"] + ")" for c in gap["clients"]))
+        print("추가 탐색", " · ".join([gap["query"], *gap["candidates"], gap["note"]]))
+    return 3 if d["blocked"] else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="council", description="AI 합의부 명령줄(호출 계약 v1)")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -447,6 +484,8 @@ def main(argv=None):
     p.add_argument("--verify-cmd", default="", help="(회차 5M · engineers) 검증 명령 — 비우면 기술 묶음 기본값(회차 5S)")
     p.add_argument("--pack", default="", help="(engineers) 분야 팩 — coding·analysis·media·3d·sim")
     p.add_argument("--design-form", default="", help="(design) 산출 꼴 — svg·html·video·pptx·image")
+    p.add_argument("--design-task", choices=("auto", "blog", "vlog", "promo", "post", "general"),
+                   default="", help="(design) 도구 추천 기준. 제작 방식은 바꾸지 않는다.")
     p.add_argument("--design-mode", default="", help="(design · image·video) prepro(영상 기획만, 미디어 생성 없음) · keyart(agy 원화 한 장, 텍스트 입력만) · team(팀 제작 — 좌석들이 나눠 맡아 함께) · contest(공모)")
     p.add_argument("--studio", default="", help="(design) 기획만 aspect=9:16,total=9.5 · 재심은 phase=review,authors=claude+codex 추가 · 공개 주제는 topic=낱말 · 팀 제작 aspect=9:16,shots=4,sec=4")
     p.add_argument("--design-out", default="", help="(회차 5S · design) 최우수작 채택본을 더 둘 폴더(있는 파일은 덮지 않음)")
@@ -454,6 +493,15 @@ def main(argv=None):
     p.add_argument("--wait", action="store_true")
     p.add_argument("--wait-max", type=int, default=3600)
     p.set_defaults(fn=cmd_ask)
+    p = sub.add_parser("design-tools", help="Design 시작 전 도구 확인 · 회의나 제작 없음")
+    p.add_argument("--task", "--design-task", dest="design_task", default="auto",
+                   choices=("auto", "blog", "vlog", "promo", "post", "general"))
+    p.add_argument("--design-form", "--form", default="", choices=("svg", "html", "image", "video", "pptx"))
+    p.add_argument("--design-mode", "--mode", default="", choices=("prepro", "keyart", "team", "contest"))
+    p.add_argument("-q", "--question", default="", help="이 기기에서만 분류할 짧은 설명")
+    p.add_argument("--server", action="store_true", help="실행 중인 서버의 도구만 확인")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_design_tools)
     p = sub.add_parser("applied", help="회차 5S — Engineers 가 원 대상에 반영한 기록(최근 먼저)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_applied)

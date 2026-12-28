@@ -364,6 +364,10 @@ def doctor_line(d=None):
 
 def tools_ok(need, d=None):
     """need(NEEDS 키) 의 도구가 이 기기에 다 있는가 → (ok, 없는 것)."""
+    if isinstance(d, dict) and "design_missing" in d:
+        # Design also checks dependencies such as Chromium recording and ffprobe.
+        missing = list(d["design_missing"])
+        return not missing, missing
     tl = (d or {}).get("tools") if isinstance(d, dict) else None
     if tl:                                              # 점검 기록이 있으면 그 판정(시험 통과)을 따른다 · 없으면 지금 찾기
         miss = [n for n in NEEDS.get(need, []) if n != "python" and not ((tl[n] or {}).get("ok") if n in tl else find_tool(n))]   # 기록에 없는 도구는 지금 찾기

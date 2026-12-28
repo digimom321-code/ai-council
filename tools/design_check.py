@@ -1,6 +1,7 @@
 """Design용 로컬 파일 검사. 명시한 로컬 파일만 읽고 경로나 본문은 출력하지 않는다.
 
-한 번에 한 파일을 검사한다. --timeline 지정 시에만 편집 후보를 새 OTIO로 저장한다.
+한 번에 한 파일을 검사한다. --review는 여러 입력을 함께 대조한다.
+--timeline 지정 시에만 편집 후보를 새 OTIO로 저장한다.
 이 명령은 서버에서 사용자 입력으로 실행하지 않는다. --self-test는 파일이 필요 없다.
 """
 import argparse
@@ -117,12 +118,64 @@ def inspect_image(filename):
     from PIL import Image, ImageOps, ImageStat
     path = local_file(filename, {".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif"})
     with Image.open(path) as original:
+        # Presence only. Never include metadata values or claim a clean privacy audit.
+        exif = original.getexif()
+        flags = {"exif_present": bool(exif), "gps_tag_present": 34853 in exif,
+                 "text_or_comment_present": bool(getattr(original, "text", None)) or
+                 any(k in original.info for k in ("comment", "xmp", "XML:com.adobe.xmp"))}
         im = ImageOps.exif_transpose(original)
         w, h = im.size
         im.thumbnail((384, 384))
         samples = im.convert("L")
-        return {"width": w, "height": h, "alpha_channel": "A" in im.getbands(),
+        return {"width": w, "height": h, "alpha_channel": "A" in im.getbands(), **flags,
                 "luma_mean_preview": round(ImageStat.Stat(samples).mean[0], 2)}
+
+
+def load_subtitles(filename):
+    import pysubs2
+    path = local_file(filename, {".srt", ".ass", ".ssa", ".vtt"})
+    return pysubs2.load(str(path), encoding="utf-8-sig")
+
+
+def review(options):
+    """Local cross-checks. Never send assets, render or write timelines in review mode."""
+    result, flags = {}, []
+    if options.video:
+        v = result["video"] = inspect_video(options.video)
+        if v["frame_count_matches"] is not True:
+            flags.append("frame_count_unconfirmed")
+    if options.image:
+        im = result["image"] = inspect_image(options.image)
+        if im["exif_present"] or im["text_or_comment_present"]:
+            flags.append("check_image_metadata")
+        if im["gps_tag_present"]:
+            flags.append("check_image_location")
+        if options.video and v["width"] and v["height"]:
+            # Encoded dimensions only. Display rotation and editorial cropping need review.
+            if int(v["width"]) * im["height"] != int(v["height"]) * im["width"]:
+                flags.append("check_encoded_aspect")
+    sample = options.text or ""
+    if options.subtitle:
+        subs = load_subtitles(options.subtitle)
+        s = result["subtitle"] = subtitle_stats(subs)
+        if not s["cues"] or any(s[key] for key in ("invalid", "check_order", "check_overlaps", "empty")):
+            flags.append("check_subtitle_timing_or_text")
+        if options.video:
+            if v["rate_mode"] == "CFR" and v["frame_count_matches"] and v["fps"] > 0:
+                duration_ms = round(1000 * v["frames_read"] / v["fps"])
+                s["beyond_video"] = [i for i, sub in enumerate(subs, 1) if sub.end > duration_ms]
+                if s["beyond_video"]:
+                    flags.append("subtitle_after_video")
+            else:
+                flags.append("subtitle_duration_unconfirmed")
+        if options.font:
+            sample += "".join(sub.plaintext for sub in subs)
+    if options.font:
+        f = result["font"] = inspect_font(options.font, sample or "한글 ABC 123")
+        if f["missing"]:
+            flags.append("check_missing_characters")
+    result["review_flags"] = flags
+    return result
 
 
 def self_test():
@@ -150,28 +203,37 @@ def self_test():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    options = ap.add_mutually_exclusive_group(required=True)
-    options.add_argument("--self-test", action="store_true")
+    ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--review", action="store_true", help="영상·표지·자막·글꼴을 함께 읽어 대조한다.")
     for name in ("video", "image", "subtitle", "font"):
-        options.add_argument("--" + name)
+        ap.add_argument("--" + name)
     ap.add_argument("--timeline", help="새 .otio 파일. 영상 재연결 및 후보 검토가 필요하다.")
-    ap.add_argument("--text", default="한글 ABC 123")
+    ap.add_argument("--text")
     args = ap.parse_args()
+    count = sum(bool(x) for x in (args.video, args.image, args.subtitle, args.font))
+    if args.self_test and (count or args.review or args.text is not None):
+        ap.error("--self-test is a standalone check")
+    if args.review and (not count or args.timeline):
+        ap.error("--review requires input and does not write timelines")
+    if not args.self_test and not args.review and count != 1:
+        ap.error("choose one input or use --review")
+    if args.text is not None and not args.font:
+        ap.error("--text requires --font")
     if args.timeline and not args.video:
         ap.error("--timeline requires --video")
     try:
         if args.self_test:
             result = self_test()
+        elif args.review:
+            result = review(args)
         elif args.video:
             result = inspect_video(args.video, args.timeline)
         elif args.image:
             result = inspect_image(args.image)
         elif args.font:
-            result = inspect_font(args.font, args.text)
+            result = inspect_font(args.font, args.text or "한글 ABC 123")
         else:
-            import pysubs2
-            path = local_file(args.subtitle, {".srt", ".ass", ".ssa", ".vtt"})
-            result = subtitle_stats(pysubs2.load(str(path), encoding="utf-8-sig"))
+            result = subtitle_stats(load_subtitles(args.subtitle))
         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
     except Exception as exc:
         print(json.dumps({"ok": False, "error_type": type(exc).__name__}))

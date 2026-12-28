@@ -93,7 +93,17 @@ def conf():
         blk = CE._cm().load_protocol().get("studio")
     except Exception:
         blk = None
-    return _merge(DEFAULT, blk if isinstance(blk, dict) else {})
+    cfg = _merge(DEFAULT, blk if isinstance(blk, dict) else {})
+    # Only a locally linked studio may supply defaults. Keep explicit worker settings.
+    if not cfg["comfy"].get("root") and not cfg["comfy"].get("python"):
+        try:
+            from tools.design_runtime import studio_link
+            root, gpu = studio_link()
+            if root is not None:
+                cfg["comfy"] = dict(cfg["comfy"], root=str(root / "comfyui"), gpu=gpu)
+        except ImportError:  # Existing minimal worker copies may lack the optional CLI.
+            pass
+    return cfg
 
 
 # ================================================================== 받기 — 몸통 칸
@@ -1411,7 +1421,10 @@ def _produce(job, info, form, sp, c, gd, g, notes, rnd):
 
 def place(job):
     """생성을 돌릴 기기 — 이 기기에 ComfyUI 가 있으면 여기, 없으면 윈도 작업자(바쁨 판정 포함)."""
-    w = CMED.place("design", "studio", doc=CMED.doctor_load(), job=job)
+    from council_design_tools import placement_doc
+    w = CMED.place("design", "studio", doc=placement_doc(job, "studio"), job=job)
+    if w.get("where") == "local" and (job.get("_design_tools") or {}).get("missing"):
+        w = dict(w, where="none", missing=job["_design_tools"]["missing"], why="이 기기의 생성 도구 확인 필요")
     if w.get("where") == "none" and "comfyui" in (w.get("missing") or []):
         return dict(w, why="ComfyUI 자리가 정해지지 않음 — 이 기기의 settings.json protocol.studio.comfy.root, 또는 작업자 기기 r5q.placement.tool_host")
     if w.get("where") == "remote" and not CMED.design_remote_ok(w):
