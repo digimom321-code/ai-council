@@ -236,6 +236,11 @@ def unpack_bundle(bundle, dest, max_mb=60):
 def prepare(d, kinfo):
     """api_ask 고리(1) — engineers·design 몸통 검사 · 첨부 묶음 풀기(Drive 밖). → (몸통, 정보 dict). 아니면 (d, {})."""
     k = str((kinfo or {}).get("kind_used") or "")
+    if str(d.get("design_mode") or "").strip().lower() == "prepro":
+        if k != "design":
+            raise ValueError("기획만은 kind=design 전용입니다.")
+        import council_preproduction as PRE
+        return d, dict(kind=k, form="video", design_mode="prepro", studio=PRE.prepare(d))
     if k not in KINDS:
         return d, {}
     info = dict(kind=k)
@@ -1548,6 +1553,9 @@ def _capture_main(jp):
 
 def dsg_run(job):
     info = job.get("_r5m") or {}
+    if info.get("design_mode") == "prepro":
+        import council_preproduction as PRE
+        return PRE.run(job)
     if info.get("design_mode") == "team":
         import council_studio as CST
         return CST.run(job)
@@ -2001,6 +2009,9 @@ def head_agree(meta):
     """결과 머리 「좌석 합의도」 — Engineers = 검증 통과·리뷰 결함 · Design = 심사 점수 갈림. 그 밖 None(5K 꼴 그대로)."""
     if meta.get("design"):
         d = meta["design"]
+        if d.get("mode") == "prepro":
+            return dict(kind="기획", issues=len(d.get("notes") or []), agree=0, split=0, left=None,
+                        line=f"영상 기획만 · {d.get('status')} · 제안 {d.get('n_entries', 0)} · 독립 반론 {d.get('n_reviews', 0)} · 제작 안 함")
         if d.get("mode") == "team":
             return dict(kind="검수", issues=d.get("n_shots", 0), agree=0, split=0, left=None,
                         line=f"팀 제작 {d.get('status')} — 컷 {d.get('n_shots', 0)} · 후보 {d.get('n_entries', 0)} · 고른 컷 평균 "

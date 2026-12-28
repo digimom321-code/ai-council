@@ -149,6 +149,15 @@ def js(v):
 def answer(key, q, ws):
     stage = (re.search(r"합의부 Design 팀 제작 — ([^\]]+)\]", q) or [0, "?"])[1]
     CALLS.append(dict(seat=key, stage=stage, q=q, ws=ws, files=sorted(os.listdir(ws)) if ws and os.path.isdir(ws) else []))
+    if "Design 기획만" in q:
+        if "감독 결정" in q:
+            return js(dict(title="파도", choice="B", why="움직임", reject="빛은 시선을 뺏음", brand="형태", new_art="전경", fixed="색",
+                           post="마크", test="무음 시사", fallback="하나 줄임",
+                           beats=[dict(start_ms=0, end_ms=2000, action="비", camera="고정", sound="무음"),
+                                  dict(start_ms=MODE.get("start", 2000), end_ms=9500, action="빛", camera="하강", sound="북")]))
+        if "독립 반론" in q or "수정안 재심" in q:
+            return js(dict(verdict=MODE.get("verdict", "pass"), sees="비와 빛", risk="수평선", test="작게 본다"))
+        return js(dict(idea="등대", handoff="대비", drop="장식", risk="파도"))
     if stage in MODE.get("dead", {}).get(key, ()):
         return "죄송하지만 할 수 없습니다."
     if "자료 조사" in stage:
@@ -162,7 +171,11 @@ def answer(key, q, ws):
             return js(dict(shots=rows))
         return js(dict(shots=rows[:1] if fix else rows))
     if "시사" in stage:
-        return js(dict(story=4, picture=5, motion=4, sound=None if key != "gemini" else 3, edit=9, note="좋다", fixes=MODE.get("fixes", {}).get(key, [])))
+        if MODE.get("unscored"):
+            return js({})
+        return js(dict(story=4, picture=5, motion=4, sound=None if key != "gemini" else 3, edit=4 if key == "codex" else 9,
+                       viewed=None if MODE.get("strip") else dict(sec=1, what="물결"), heard=None if MODE.get("mute") or key != "gemini" else dict(sec=0.5, what="쉼"),
+                       block="절단" if MODE.get("block") and key == "codex" else "", note="좋다", fixes=MODE.get("fixes", {}).get(key, [])))
     if "견주기" in stage:
         v = MODE["duel"](key, ws)
         return js(v if isinstance(v, dict) else dict(better=v))
@@ -257,6 +270,42 @@ for d in (dict(design_mode="team", design_form="svg"), dict(design_mode="무엇"
     except ValueError as e:
         bad.append(str(e))
 check("① 틀린 값은 까닭과 함께 거절 · 요청은 400", len(bad) == 3 and ask(design_form="svg", design_mode="team")[0] == 400, bad)
+PRE = dict(question="등대 로고로 끝나는 릴스", design_mode="prepro", studio=dict(total=9.5))
+for err in (dict(studio=dict(aspect="1:1")), dict(studio=dict(total=-5)), dict(studio=dict(total="nan")),
+            dict(studio=dict(total=9.0005)), dict(studio=dict(sec=4)), dict(design_form="image"), dict(design_out="out")):
+    check("① 기획만 거절 · " + str(err), ask(**dict(PRE, **err))[0] == 400)
+reset()
+st, d, j, g = ask(**PRE)
+pre = os.path.join(j["run_dir"], "work", "preproduction.json")
+info = json.load(open(pre, encoding="utf8")) if os.path.exists(pre) else {}
+check("① 기획 전용 · 릴스 비율·총 길이 유지 · 4부서·독립 반론", st == 200 and info.get("status") == "기획 검토 가능"
+      and info["spec"] == dict(aspect="9:16", duration_ms=9500) and len(info["proposals"]) == 4 and len(info["checks"]) >= 2
+      and info["director"] not in info["checks"] and info["proposals"]["B"]["seat"] not in info["checks"], (j.get("error"), info))
+check("① 기획만 · 생성 그래프·채택·갤러리·내보내기 없음", not FakeComfy.graphs and not g and not j.get("_r5q", {}).get("draft")
+      and not os.path.exists(os.path.join(j["run_dir"], "work", "adopted")) and not info.get("produce") and not (j.get("_dsg") or {}).get("adopt", {}).get("done"))
+check("① 결과 머리에 기획 전용 표시", "제작 안 함" in CE.head_agree(dict(design=j.get("_dsg") or {}))["line"])
+reset(verdict="revise")
+st, d, j, g = ask(**PRE)
+check("① 반론은 평균으로 덮지 않음", j["_dsg"]["status"] == "보완 필요" and "수평선" in j["final_md"] and not FakeComfy.graphs)
+reset(start=1999)
+st, d, j, g = ask(**PRE)
+check("① 1ms 중복이면 심사 전 중지", j["_dsg"]["status"] == "보완 필요" and not j["_dsg"]["n_reviews"] and not FakeComfy.graphs)
+reset()
+st, d, j, g = ask(**dict(PRE, limits=dict(seat_calls=4)))
+check("① 좌석 한도가 차도 제작으로 넘어가지 않음", j.get("_dsg", {}).get("status") == "보완 필요" and len(j["seat_calls"]) == 4 and not FakeComfy.graphs)
+REV = dict(PRE, studio=dict(total=9.5, phase="review", authors="claude+codex"))
+reset()
+st, d, j, g = ask(**REV)
+check("① 수정안 재심 · 작성자 제척, 직접 심사, 재공모 없음", st == 200 and j["_dsg"]["status"] == "기획 검토 가능" and not FakeComfy.graphs
+      and j["_dsg"]["n_entries"] == 0 and sorted(m["seat"] for m in j["seat_calls"]) == ["gemini", "pplx"], j.get("_dsg"))
+reset(verdict="revise")
+st, d, j, g = ask(**REV)
+check("① 재심 반론도 보류", j["_dsg"]["status"] == "보완 필요" and "수평선" in j["final_md"])
+reset()
+st, d, j, g = ask(**dict(PRE, studio=dict(phase="review", authors="claude+codex+gemini")))
+check("① 남은 심사자가 한 명이면 호출도 하지 않음", j["_dsg"]["status"] == "보완 필요" and not j.get("seat_calls"))
+check("① 틀린 단계·제외자 거절", all(ask(**dict(PRE, studio=ss))[0] == 400 for ss in
+                                (dict(phase="other"), dict(phase="review", authors="unknown"), dict(authors="gemini"))))
 i4 = P(question="등대", design_form="image", studio=dict(shots="99", sec="x", aspect="16:9"))["studio"]
 check("① 컷 수 상한 6 · 숫자가 아니면 기본값", i4["shots"] == 6 and i4["sec"] == 4 and i4["aspect"] == "16:9", i4)
 
@@ -373,8 +422,13 @@ if FFMPEG:
     check("④ 부서 결과가 생성·편집표에 들어감 · 모르는 카메라는 버림", any(x["pos"]["inputs"]["text"] == "waves roll" for x in FakeComfy.graphs if "wan" in x)
           and g["cut"]["S2"]["cut"] == "dissolve" and g["cut"]["S2"]["camera"] == "", g["cut"])
     check("④ 시사 — 세 좌석 · 완성본 영상과 띠를 받음 · 범위 밖 점수는 버림 · 고칠 점이 없으면 고침 0", len(g["screen"]["by"]) == 3 and stages("시사")[0]["files"] == ["완성본.mp4", "완성본.png"]
-          and all("edit" not in b["scores"] for b in g["screen"]["by"].values()) and g["duel"] is None and "| 움직임 설계 |" in rd(j, "final.md"), g["screen"])
+          and [k for k, b in g["screen"]["by"].items() if "edit" in b["scores"]] == ["codex"] and g["duel"] is None and "| 움직임 설계 |" in rd(j, "final.md"), g["screen"])
     check("④ 갤러리에 영상", "<video" in cl.get(f"/gallery/{j['id']}").get_data(as_text=True))
+    for opt, msg in (("mute", "소리를 듣고"), ("strip", "움직임을 재생"), ("unscored", "시사 점수가 없음"), ("block", "중대 결함")):
+        reset(shots=2, **{opt: True})
+        _, _, _, v = ask(**VID)
+        check("④ 시사 누락·차단 " + opt + " · 채택 보류", v.get("status") == "미완성" and not v["adopted"]["done"]
+              and any(msg in n for n in v["notes"]), v.get("notes"))
     fx = dict(claude=[dict(dept="motion", shot="S1", what="물결이 멈춘 듯함"), dict(dept="music", shot="S1", what="x"), dict(dept="sound", shot="S9", what="x")])
     new_is = lambda want: lambda key, ws: next((n for n in "AB" if (blob(os.path.join(ws, n + ".mp4")) == new_film()) == want), "same")
 
@@ -392,6 +446,7 @@ if FFMPEG:
     check("④ 시사 지적 → 맡은 부서만 고침 → 바뀐 컷만 다시 생성 → 나은 판으로 바꿈", g["duel"]["changed"] == ["motion"] and len(wan) == 3 and wan[-1]["pos"]["inputs"]["text"] == "waves roll faster"
           and g["duel"]["kept"] == "고친 판" and g["final"]["video"] == "st_final2.mp4" and g["cut"]["S1"]["motion"] == "waves roll faster" and g["status"] == "완성", (g.get("duel"), len(wan), g.get("notes")))
     check("④ 견줄 때 어느 쪽이 새 판인지 가림", stages("견주기")[0]["files"] == ["A.mp4", "A.png", "B.mp4", "B.png"] and "고친 판" not in stages("견주기")[0]["q"])
+    check("④ 고친 판을 별도 재시사", g["screen"]["video"] == g["final"]["video"] and g["first_screen"]["video"] != g["screen"]["video"])
     reset(shots=2, fixes=fx, duel=new_is(False))
     st, d, j, g = ask(**VID)
     check("④ 고친 판이 낫지 않으면 앞 판을 지킴", g["duel"]["kept"] == "앞 판" and g["final"]["video"] == "st_final.mp4" and g["cut"]["S1"]["motion"] == "waves roll", g.get("duel"))

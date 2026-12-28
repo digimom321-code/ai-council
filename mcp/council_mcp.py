@@ -175,11 +175,14 @@ TOOLS = [
                                   "description": "(회차 5M · analysis) [{name, value, tol}] — 검증 명령 출력의 「name = 값」을 대조"},
                 "design_form": {"type": "string", "enum": ["svg", "html", "video", "pptx", "image"],
                                 "description": "(회차 5M·5Q · design) 산출 꼴 — 비우면 브리프 낱말로 · video = 장면 HTML + 대본 → 음성·자막·ffmpeg 합성 영상 · pptx = python-pptx 발표 양식 · image = 생성 이미지(팀 제작)"},
-                "design_mode": {"type": "string", "enum": ["team", "contest"],
-                                "description": "(design · image·video) team = 팀 제작: 좌석들이 기획 회의 → 감독 통합 → 컷 분담 → 생성(로컬 모델·Codex 그림 도구) → 교차 검수·고침 → 합성으로 "
+                "design_mode": {"type": "string", "enum": ["prepro", "team", "contest"],
+                                "description": "(design · image·video) prepro = 영상 기획만, 텍스트 회의에서 종료. team = 팀 제작: 좌석들이 기획 회의 → 감독 통합 → 컷 분담 → 생성(로컬 모델·Codex 그림 도구) → 교차 검수·고침 → 합성으로 "
                                                "하나를 함께 만든다 · contest = 공모(좌석마다 따로). 비우면 image = team, video = contest"},
-                "studio": {"type": "object", "description": "(design 팀 제작) {aspect 1:1|9:16|16:9 · shots 컷 수 1~6 · sec 컷당 초 2~5} — 비우면 브리프 낱말과 기본값",
-                           "properties": {"aspect": {"type": "string", "enum": ["1:1", "9:16", "16:9"]}, "shots": {"type": "integer"}, "sec": {"type": "integer"}}},
+                "studio": {"type": "object", "description": "(design) 기획만 {aspect, total 완성 길이 초, phase, authors} · 팀 제작 {aspect 1:1|9:16|16:9 · shots 컷 수 1~6 · sec 컷당 초 2~5} — 비우면 브리프 낱말과 기본값",
+                           "properties": {"aspect": {"type": "string", "enum": ["1:1", "9:16", "16:9"]}, "total": {"type": "number", "minimum": 1, "maximum": 180},
+                                          "phase": {"type": "string", "enum": ["pitch", "review"], "description": "초안 회의 또는 수정안 재심"},
+                                          "authors": {"type": "string", "description": "재심에서 제외할 작성 좌석 이름을 +로 구분"},
+                                          "shots": {"type": "integer"}, "sec": {"type": "integer"}}},
                 "entries": {"type": "integer", "description": "(회차 5M · design) 좌석당 출품 수 1~3(기본 2)"},
                 "assumed": {"type": "array", "items": {"type": "string"},
                             "description": "(회차 5M · design) 브리프 되물음 대신 가정한 것 목록(무인·MCP) — 결과 「미확인·위험」에 적힌다"},

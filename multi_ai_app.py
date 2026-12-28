@@ -4328,9 +4328,12 @@ footer{margin-top:60px;font-size:11.5px;color:var(--sub);
         검증 명령 <input id="k-vcmd" size="26" placeholder="예) python -m pytest -q" title="대상 뿌리에서 돈다 · 비우면 분야 팩 기본">
         <select id="k-pack" title="분야 팩"><option value="coding">코딩</option><option value="analysis">공학 분석</option><option value="media">영상</option></select></span>
       <span id="kdsg">산출 꼴 <select id="k-form"><option value="">브리프대로</option><option value="svg">SVG(아이콘·로고)</option><option value="html">HTML(카드·화면 한 장)</option><option value="image">이미지(생성)</option><option value="video">영상</option></select>
-        방식 <select id="k-dmode" title="팀 제작 = 좌석들이 기획·감독·컷 분담·검수를 나눠 맡아 이미지·영상 하나를 함께 만든다(이미지·영상만) · 공모 = 좌석마다 따로 출품해 겨룬다"><option value="">알아서</option><option value="team">팀 제작</option><option value="contest">공모</option></select>
-        비율 <select id="k-asp" title="팀 제작에서 쓴다"><option value="">알아서</option><option>1:1</option><option>9:16</option><option>16:9</option></select>
-        출품 <select id="k-ent" title="좌석당 출품 수"><option>1</option><option selected>2</option><option>3</option></select> · 점수 = 심사 5항(25점)</span>
+        방식 <select id="k-dmode" title="기획만 = 영상 제안과 반론에서 종료. 생성 없음 · 팀 제작 = 좌석들이 기획·감독·컷 분담·검수를 나눠 맡아 이미지·영상 하나를 함께 만든다(이미지·영상만) · 공모 = 좌석마다 따로 출품해 겨룬다"><option value="">알아서</option><option value="prepro">영상 기획만</option><option value="team">팀 제작</option><option value="contest">공모</option></select>
+        비율 <select id="k-asp" title="영상 기획과 팀 제작에서 쓴다"><option value="">알아서</option><option>1:1</option><option>9:16</option><option>16:9</option></select>
+        <span id="k-pre" hidden>총 <input id="k-total" aria-label="영상 전체 길이(초)" type="number" min="1" max="180" step="0.001" value="10" style="width:5em">초 <select id="k-planphase" aria-label="기획 단계"><option value="pitch">새 기획</option><option value="review">수정안 재심</option></select>
+        <span id="k-exclude" hidden>작성 좌석 제외 <input id="k-authors" aria-label="재심에서 제외할 좌석" placeholder="예: claude+codex" style="width:9em"></span>
+        · 텍스트 회의에서 종료 · 생성 없음</span>
+        <span id="k-contest">출품 <select id="k-ent" title="좌석당 출품 수"><option>1</option><option selected>2</option><option>3</option></select> · 점수 = 심사 5항(25점)</span></span>
       <span id="klegal">편성 <select id="k-lform" title="편성 꼴"><option value="civil">민사(원고 vs 피고)</option><option value="criminal">형사(검사 vs 변호인)</option><option value="admin">행정(원고 vs 행정청)</option></select>
         우리 편 <select id="k-lside" title="부른 쪽 편 — 결론의 대응전략을 이 편 기준으로"><option value="양쪽">양쪽</option><option value="원고">원고·검사</option><option value="피고">피고·변호인</option></select>
         반복 <select id="k-lrep" title="모의재판 반복 수(역할·좌석 회전)"><option>1</option><option>2</option><option selected>3</option><option>5</option></select>
@@ -4610,7 +4613,15 @@ async function go(){
   if(KIND==='engineers'){const tg=$('#k-target').value.trim(),vc=$('#k-vcmd').value.trim();   // 회차 5M — 대상(경로 · 비우면 첨부) · 검증 명령 · 분야 팩
     if(tg)body0.target=tg;if(vc)body0.verify_cmd=vc;body0.pack=$('#k-pack').value;}
   if(KIND==='design'){if($('#k-form').value)body0.design_form=$('#k-form').value;body0.entries=+$('#k-ent').value;
-    if($('#k-dmode').value)body0.design_mode=$('#k-dmode').value;if($('#k-asp').value)body0.studio={aspect:$('#k-asp').value};}
+    if($('#k-dmode').value)body0.design_mode=$('#k-dmode').value;if($('#k-asp').value)body0.studio={aspect:$('#k-asp').value};
+    if(body0.design_mode==='prepro'){
+      body0.design_form='video';body0.studio={...body0.studio,total:+$('#k-total').value};
+      if($('#k-planphase').value==='review'){
+        body0.studio.phase='review';body0.studio.authors=$('#k-authors').value.trim();
+      }
+      delete body0.entries;delete body0.parent;
+    }
+  }
   if(KIND==='legal'){body0.legal={form:$('#k-lform').value,side:$('#k-lside').value,repeats:+$('#k-lrep').value,   // 회차 5N
       instance:$('#k-linst').value,track:$('#k-lmode').value,pseudo:$('#k-lpz').value==='1'};
     if(!body0.legal.pseudo)body0.legal.pseudo_off_reason='화면 — 사용자가 끔(지어낸 사안)';
@@ -5159,6 +5170,19 @@ async function kindInfo(){
   }catch(e){el.textContent='예상 — 읽기 실패';}
 }
 // 회차 5N — Legal 예상 1줄(첫 실행 — 계산값 · 서버 council_legal.estimate 와 같은 셈)
+function syncDesignMode(){
+  const planning=$('#k-dmode').value==='prepro';
+  $('#k-pre').hidden=!planning;
+  $('#k-exclude').hidden=$('#k-planphase').value!=='review';
+  $('#k-contest').hidden=planning;
+  const form=$('#k-form');
+  if(planning&&!form.disabled){form.dataset.before=form.value;form.value='video';}
+  if(!planning&&form.disabled){form.value=form.dataset.before||'';}
+  form.disabled=planning;
+}
+$('#k-dmode').addEventListener('change',syncDesignMode);
+$('#k-planphase').addEventListener('change',syncDesignMode);
+syncDesignMode();
 function legalEstN(){const rep=+$('#k-lrep').value,ap=$('#k-linst').value==='appeal';
   if($('#k-lmode').value==='review')return{calls:3,lo:5,hi:15};
   const calls=1+rep*(8+(ap?4:0))+1,st=1+(5+(ap?2:0))*Math.max(1,Math.floor((rep+1)/2))+1;return{calls,lo:Math.round(st*3*0.6),hi:Math.round(st*3*1.4)};}

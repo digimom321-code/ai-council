@@ -1099,6 +1099,43 @@ def _show(job, label, gd, films):
     return ws
 
 
+def screening_holds(review, film, minimum):
+    """판이 바뀌면 시사도 다시 한다. 평균으로 미시사·미청취·중대 결함을 지우지 않는다."""
+    review = review or {}
+    reasons = []
+    by = review.get("by") or {}
+    if not film.get("video") or review.get("video") != film.get("video"):
+        reasons.append("최종 편집본과 시사본 불일치")
+    if len(by) < 2:
+        reasons.append("시사 점수를 남긴 좌석이 둘 미만")
+    if review.get("mean") is None:
+        reasons.append("시사 점수가 없음")
+    elif review["mean"] < minimum:
+        reasons.append(f"시사 평균 {review['mean']}/5 · 기준 {minimum}에 못 미침")
+    for dim, name in (("picture", "그림"), ("story", "이야기"), ("edit", "편집")):
+        if not any(dim in b["scores"] for b in by.values()):
+            reasons.append(f"{name} 검수 누락")
+    if not any(b.get("viewed") and "motion" in b["scores"] for b in by.values()):
+        reasons.append("움직임을 재생하고 시점을 기록한 좌석이 없음")
+    if (film.get("inspect") or {}).get("audio") is not False and not any(
+            b.get("heard") and "sound" in b["scores"] for b in by.values()):
+        reasons.append("소리를 듣고 시점을 기록한 좌석이 없음")
+    for k, detail in (review.get("blocks") or {}).items():
+        reasons.append(f"시사 중대 결함 · {k} · {detail}")
+    return reasons
+
+
+def _observation(value, film):
+    """재생 시점(초)과 구체적 관찰을 함께 남긴 경우만 시청·청취 자술로 인정한다."""
+    if not isinstance(value, dict):
+        return ""
+    t, note = value.get("sec"), value.get("what")
+    duration = (film.get("inspect") or {}).get("duration")
+    if not isinstance(note, str) or not note.strip() or type(t) not in (int, float) or not 0 <= t < float(duration or 0):
+        return ""
+    return f"{t:g}초 · {_s(note, 180)}"
+
+
 def screen(job, sp, form, plan, cut, film, gd, judges, label):
     """⑨ 시사 — 완성본을 보고 부서별로 고칠 점을 돌려보낸다. → dict(by, mean, asks={부서: [지적]})."""
     ws = _show(job, label, gd, {"완성본": film})
@@ -1106,25 +1143,35 @@ def screen(job, sp, form, plan, cut, film, gd, judges, label):
 
     def one(k):
         ok, out, _ = seat_ws(job, k, "[합의부 Design 팀 제작 — ⑨ 시사] 완성본을 처음 보는 관객의 눈으로 본다. 작업 폴더의 `완성본.mp4` 를 재생할 수 있으면 소리까지 듣고, "
-                             "없으면 `완성본.png`(고른 간격의 장면, 왼→오른·위→아래)를 연다. 소리를 듣지 못했으면 sound 는 null 로 둔다 — 짐작하지 않는다.\n"
+                             "없으면 `완성본.png`(고른 간격의 장면, 왼→오른·위→아래)를 연다. 띠만 봤다면 motion·viewed는 null, 듣지 못했으면 sound·heard는 null. "
+                             "재생·청취한 경우에만 viewed와 heard에 실제 시점(초)과 그때의 움직임·소리를 각각 적는다.\n"
                              + _brief(job, sp, form) + _plan_text(plan) + tab
-                             + "각 1~5점(5점은 흠을 찾지 못했을 때만): story(이야기가 전해지는가) · picture · motion(살아 움직이는가) · sound(말이 사람 말처럼 자연스러운가) · edit(컷이 매끄럽게 이어지는가). "
-                             "fixes 에는 고치면 눈에 띄게 나아질 것만 부서(motion·sound·edit)와 컷을 정해 세 가지까지 적는다. 없으면 빈 목록."
-                             + _json_ask('{"story": 4, "picture": 4, "motion": 3, "sound": null, "edit": 4, "fixes": [{"dept": "motion", "shot": "S1", "what": ""}], "note": ""}'),
+                             + "각 1~5점(5점은 흠을 찾지 못했을 때만): story(이야기가 전해지는가) · picture · motion(살아 움직이는가) · sound(장면과 소리, 쉼의 타이밍, 말이 있으면 그 자연스러움) · edit(컷이 매끄럽게 이어지는가). "
+                             "fixes 에는 고치면 눈에 띄게 나아질 것만 부서(motion·sound·edit)와 컷을 정해 세 가지까지 적는다. 없으면 빈 목록. 인물·글자·연결·음향 등 공개를 막는 중대 결함은 block에 시점과 사유를 적고 없으면 빈 문자열."
+                             + _json_ask('{"viewed":{"sec":0.5,"what":""}, "heard":{"sec":0.5,"what":""}, "block":"", "story": 4, "picture": 4, "motion": 3, "sound": null, "edit": 4, "fixes": [{"dept": "motion", "shot": "S1", "what": ""}], "note": ""}'),
                              "std_screen", "시사", ws)
         return parse_json(out) if ok else None
-    by, asks = {}, {}
+    by, asks, blocks = {}, {}, {}
     for k, v in each(judges, one).items():
+        if not isinstance(v, dict):
+            continue
+        if isinstance(v.get("block"), str) and v["block"].strip():
+            blocks[k] = _s(v["block"], 240)
+        viewed, heard = _observation(v.get("viewed"), film), _observation(v.get("heard"), film)
         sc = {x: v[x] for x in SCREEN if isinstance(v.get(x), (int, float)) and not isinstance(v.get(x), bool) and 1 <= v[x] <= 5} if v else {}
+        if not viewed:
+            sc.pop("motion", None)
+        if not heard:
+            sc.pop("sound", None)
         if not sc:
             continue
-        by[k] = dict(scores=sc, note=_s(v.get("note"), 240), fixes=[])
+        by[k] = dict(scores=sc, viewed=viewed, heard=heard, note=_s(v.get("note"), 240), fixes=[])
         for f in _rows(v.get("fixes"))[:3]:
             if f.get("dept") in DEPTS and f.get("shot") in cut and _s(f.get("what")):
                 by[k]["fixes"].append(dict(dept=f["dept"], shot=f["shot"], what=_s(f["what"], 240)))
                 asks.setdefault(f["dept"], []).append(f"{f['shot']}: {_s(f['what'], 240)}")
     v = [sum(b["scores"].values()) / len(b["scores"]) for b in by.values()]
-    return dict(by=by, asks=asks, mean=round(sum(v) / len(v), 2) if v else None)
+    return dict(video=film.get("video"), by=by, asks=asks, blocks=blocks, mean=round(sum(v) / len(v), 2) if v else None)
 
 
 def duel(job, sp, form, old, new, gd, judges, label, ids):
@@ -1217,6 +1264,9 @@ def film(job, sp, form, plan, chosen, gd, where, c, rnd, judges, g, notes):
         g["screen"] = screen(job, sp, form, plan, cut, best, gd, judges, "시사")
         if g["screen"]["asks"] and CE._truthy(c["screen_fix"]):
             best, clips, cut = refix(job, sp, form, plan, chosen, gd, where, c, rnd, judges, g, notes, best, clips, cut)
+            if g["screen"].get("video") != best.get("video"):
+                g["first_screen"] = g["screen"]
+                g["screen"] = screen(job, sp, form, plan, cut, best, gd, judges, "최종 시사")
     g.update(clips=clips, cut=cut, final=best)
 
 
@@ -1347,14 +1397,9 @@ def _produce(job, info, form, sp, c, gd, g, notes, rnd):
     still = [s for s in g["clips"] if g["clips"][s]["still"]]
     if still:
         notes.append("움직이는 영상 대신 정지 그림(카메라만 움직임)을 쓴 컷: " + ", ".join(still))
-    m = (g["screen"] or {}).get("mean")
-    if m is None:
-        notes.append("시사 점수가 없음 — 사람이 볼 것")
-    elif m < float(c["screen_pass"]) and (g["duel"] or {}).get("kept") in (None, "앞 판"):
-        clean = False
-        notes.append(f"시사 평균 {m}/5 — 기준 {c['screen_pass']}에 못 미침")
-    if not any("sound" in b["scores"] for b in (g["screen"] or {}).get("by", {}).values()):
-        notes.append("소리를 들어 본 좌석이 없음 — 목소리는 사람이 들을 것")
+    holds = screening_holds(g["screen"], g["final"], float(c["screen_pass"]))
+    notes.extend(holds)
+    clean = clean and not holds
     g["status"] = "완성" if clean and not still and g["final"].get("ok") else "미완성"
 
 
@@ -1447,6 +1492,9 @@ def final_md(job, g):
             L.append(f"- 시사 평균 {sc['mean'] if sc['mean'] is not None else '없음'}/5")
             for k, b in sc["by"].items():
                 L.append(f"- 시사 · {lab(k)} — " + " · ".join(f"{ko[x]} {b['scores'].get(x, '못 봄')}" for x in SCREEN) + (f" · {b['note']}" if b["note"] else ""))
+                for evidence, kind in (("viewed", "재생"), ("heard", "청취")):
+                    if b.get(evidence):
+                        L.append(f"  - {kind} 기록 · {cell(b[evidence])}")
                 L += [f"  - {DEPTS[f['dept']][0]} {f['shot']}: {f['what']}" for f in b["fixes"]]
         if g["duel"]:
             L.append(f"- 고친 부서 {', '.join(DEPTS[d][0] for d in g['duel']['changed'])} → 앞 판과 견주어 {g['duel']['kept']}을 씀("
