@@ -237,7 +237,13 @@ def prepare(d, kinfo):
     """api_ask 고리(1) — engineers·design 몸통 검사 · 첨부 묶음 풀기(Drive 밖). → (몸통, 정보 dict). 아니면 (d, {})."""
     k = str((kinfo or {}).get("kind_used") or "")
     studio = d.get("studio") if isinstance(d.get("studio"), dict) else {}
-    plan_only = str(d.get("design_mode") or "").strip().lower() == "prepro"
+    mode = str(d.get("design_mode") or "").strip().lower()
+    if mode == "keyart":
+        if k != "design":
+            raise ValueError("원화 한 장은 kind=design 전용입니다.")
+        import council_art as ART
+        return d, dict(kind=k, form="image", design_mode="keyart", studio=ART.prepare(d))
+    plan_only = mode == "prepro"
     if k == "design" and not plan_only and {"phase", "total", "authors", "topic"}.intersection(studio):
         raise ValueError("영상 기획 전용 항목입니다. design_mode=prepro로 보내 주세요.")
     if plan_only:
@@ -1557,6 +1563,9 @@ def _capture_main(jp):
 
 def dsg_run(job):
     info = job.get("_r5m") or {}
+    if info.get("design_mode") == "keyart":
+        import council_art as ART
+        return ART.run(job)
     if info.get("design_mode") == "prepro":
         import council_preproduction as PRE
         return PRE.run(job)
@@ -2013,6 +2022,9 @@ def head_agree(meta):
     """결과 머리 「좌석 합의도」 — Engineers = 검증 통과·리뷰 결함 · Design = 심사 점수 갈림. 그 밖 None(5K 꼴 그대로)."""
     if meta.get("design"):
         d = meta["design"]
+        if d.get("mode") == "keyart":
+            return dict(kind="원화", issues=len(d.get("notes") or []), agree=0, split=0, left=None,
+                        line=f"agy 원화 {d.get('status')} · {d.get('n_entries', 0)}장 · 독립 검수 {d.get('n_reviews', 0)}/2 · 채택 안 함")
         if d.get("mode") == "prepro":
             return dict(kind="기획", issues=len(d.get("notes") or []), agree=0, split=0, left=None,
                         line=f"영상 기획만 · {d.get('status')} · 제안 {d.get('n_entries', 0)} · 독립 반론 {d.get('n_reviews', 0)} · 제작 안 함")
@@ -2043,7 +2055,7 @@ def gallery_html(run_dir, rid):
             g = json.load(fh)
     except (OSError, ValueError):
         return None
-    if g.get("mode") == "team":
+    if g.get("mode") in ("team", "keyart"):
         import council_studio as CST
         return CST.gallery_html(g, rid)
     lab = _cm()._seat_label

@@ -872,8 +872,11 @@ def review(job, sp, form, plan, cands, gd, phase, label, judges):
     idx = {x["id"]: x for x in cands}
 
     def ask(k, mine):
+        art = (job.get("_r5m") or {}).get("design_mode") == "keyart"
+        detail = (" 그림을 열고 화면 어느 곳에 무엇이 어떻게 보이는지 note에 적는다. 보이지 않는 부분은 추정하지 않는다. "
+                  "약속한 빛, 재질, 앞뒤 배치가 빗나가거나 그림에 글자가 있으면 fix에 적는다. " if art else "")
         ok, out, _ = seat_ws(job, k, "[합의부 Design 팀 제작 — ⑤ 교차 검수] 작업 폴더의 그림을 하나하나 직접 열어 보고 채점한다. 누가 만들었는지는 가렸다. "
-                             "보지 못한 그림은 적지 않는다.\n" + _brief(job, sp, form) + _plan_text(plan)
+                             "보지 못한 그림은 적지 않는다.\n" + detail + _brief(job, sp, form) + _plan_text(plan)
                              + "[후보] 이름의 앞부분이 컷이다: " + ", ".join(f"`{x['view']}`" for x in mine)
                              + "\n각 1~5점: fit(컷의 뜻에 맞는가) · quality(손·얼굴·사물 형태, 선명도, 완성도) · consistency(제작표의 스타일·팔레트, 다른 컷과 어울림). "
                              "5점은 흠을 찾지 못했을 때만 준다 — 브리프에 있는데 그림에서 잘 보이지 않는 것(날씨·장소·분위기)은 fit 에서 깎고 note 에 적는다. "
@@ -884,6 +887,9 @@ def review(job, sp, form, plan, cands, gd, phase, label, judges):
         for r in _rows(parse_json(out).get("cands")) if ok else []:
             i = str(r.get("id") or "").rsplit(".", 1)[0]
             sc = [r.get(s) for s in SCORES]
+            if art and (not isinstance(r.get("copy"), bool) or not isinstance(r.get("fix"), str)
+                        or not isinstance(r.get("note"), str) or not r["note"].strip()):
+                continue
             if i in allow[k] and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= v <= 5 for v in sc):
                 good[i] = (r, sc)
         return good
@@ -1515,7 +1521,8 @@ def gallery_html(g, rid):
     e, lab = lambda s: html.escape(str(s if s is not None else "")), CE._cm()._seat_label
     u = f"/gallery/{e(rid)}/f/"
     plan, f = g.get("plan") or {}, g.get("final") or {}
-    body = [f"<h2>합의부 Design 팀 제작 — {e(plan.get('title') or rid)}</h2><p><b>{e(g.get('status'))}</b> · {e(plan.get('concept'))}</p>"]
+    mode = "원화" if g.get("mode") == "keyart" else "팀 제작"
+    body = [f"<h2>합의부 Design {mode} — {e(plan.get('title') or rid)}</h2><p><b>{e(g.get('status'))}</b> · {e(plan.get('concept'))}</p>"]
     if f.get("video"):
         body.append(f'<video controls preload="metadata" src="{u}{e(f["video"])}"></video><p>{e(_final_line(f))}</p>')
     for s in plan.get("shots") or []:
@@ -1532,7 +1539,7 @@ def gallery_html(g, rid):
         body.append(f"<h3>{e(s['id'])} — {e(s.get('goal') or s.get('scene'))}</h3><div class=row>{cards}</div>")
     if g.get("notes"):
         body.append("<h3>미확인·위험</h3><ul>" + "".join(f"<li>{e(n)}</li>" for n in g["notes"]) + "</ul>")
-    return ("<!doctype html><html lang=ko><meta charset=utf-8><title>합의부 Design 팀 제작 " + e(rid) + "</title><style>"
+    return ("<!doctype html><html lang=ko><meta charset=utf-8><title>합의부 Design " + mode + " " + e(rid) + "</title><style>"
             "body{font-family:Pretendard,'Malgun Gothic',sans-serif;margin:24px;background:#f6f6f2;color:#1f2a44}video{max-width:min(100%,560px);max-height:640px;background:#000}"
             ".row{display:flex;flex-wrap:wrap;gap:16px}.card{background:#fff;border:1px solid #d8dbe2;border-radius:8px;padding:10px;width:300px;font-size:13px}"
             ".card.win{border:2px solid #1f3a6e}.card img,.card video{width:100%;height:auto}ul{padding-left:18px;font-size:12px}</style>"

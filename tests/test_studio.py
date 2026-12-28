@@ -151,6 +151,7 @@ def answer(key, q, ws):
     CALLS.append(dict(seat=key, stage=stage, q=q, ws=ws, files=sorted(os.listdir(ws)) if ws and os.path.isdir(ws) else []))
     if "Design 기획만" in q:
         camera = {} if MODE.get("no_cam") else dict(start="전경", parallax="둘의 속도차", target="등대", reject="이동 끊김")
+        study = {} if MODE.get("no_study") else dict(frame="등대", light="역광", material="거친 돌", leave_out="배")
         if "공개 주제 조사" in q:
             url = "file:///invalid" if MODE.get("no_source") else "https://example.org/archive"
             return js(dict(sources=[dict(title="시설 기록", url=url, feature="흰 탑", limit="시점 미확인")]))
@@ -160,8 +161,8 @@ def answer(key, q, ws):
                            beats=[dict(start_ms=0, end_ms=2000, action="비", camera="고정", sound="무음"),
                                   dict(start_ms=MODE.get("start", 2000), end_ms=9500, action="빛", camera="하강", sound="북")]))
         if "독립 반론" in q or "수정안 재심" in q:
-            return js(dict(camera=camera, verdict=MODE.get("verdict", "pass"), sees="비와 빛", risk="수평선", test="작게 본다"))
-        return js(dict(camera=camera, idea="등대", handoff="대비", drop="장식", risk="파도"))
+            return js(dict(camera=camera, study=study, verdict=MODE.get("verdict", "pass"), sees="비와 빛", risk="수평선", test="작게 본다"))
+        return js(dict(camera=camera, study=study, idea="등대", handoff="대비", drop="장식", risk="파도"))
     if stage in MODE.get("dead", {}).get(key, ()):
         return "죄송하지만 할 수 없습니다."
     if "자료 조사" in stage:
@@ -204,7 +205,7 @@ def answer(key, q, ws):
         ids = re.findall(r"`(S\d+-[\w]+)\.\w+`", q.split("[후보]")[1])
         if MODE.get("skip_last") == key and len(ids) > 1:
             ids = ids[:-1]
-        return js(dict(cands=[dict(id=i, copy=False, note="평", **MODE["score"](key, i)) for i in ids]))
+        return js(dict(cands=[dict(id=i, copy=False, note="" if MODE.get("no_observation") else "평", **MODE["score"](key, i)) for i in ids]))
     if stage == "고침":
         ids = re.findall(r"^- (S\d+) · 앞 지시문", q, re.M)
         return js(dict(shots=[dict(id=i, mode=MODE.get("fix", "regen"), prompt=f"Fixed lighthouse {i}", edit="Remove the extra boat") for i in ids]))
@@ -329,6 +330,123 @@ check("① 자료 담당을 제척하면 조사도 생략하고 알림", not any
 check("① 공개 주제 경로·주소·여러 줄 거절", all(ask(**dict(PRE, studio=dict(topic=val)))[0] == 400
       for val in ("https://example.org", "user@example.org", "one\\two", "one\ntwo", "a"*121)))
 check("① 기획 전용 입력이 공모·제작으로 넘어가지 않음", ask(question="릴스", design_mode="team", studio=dict(total=15))[0] == 400)
+reset(no_study=True)
+_, _, j, _ = ask(**REV)
+check("① 촬영표만 있고 미술안 없으면 보류", j["_dsg"]["status"] == "보완 필요" and "원화 설계 누락" in j["final_md"])
+reset()
+_, _, j, _ = ask(**REV)
+check("① 영상 기획에서 조명·재질·생략 설계만 받음", "거친 돌" in j["final_md"] and "미술 설계" in j["final_md"] and not FakeComfy.graphs)
+
+# ① 원화 한 장. 가짜 CLI 스트림과 실제 이미지 검사기를 이용한다.
+import council_art as ART
+from pathlib import Path
+from unittest.mock import patch
+
+ART_REQ = dict(question="등대 창으로 들어오는 아침빛", design_mode="keyart", design_form="image", studio=dict(aspect="9:16"))
+for err in (dict(studio=dict(shots=2)), dict(design_form="video"), dict(design_out="bin"), dict(parent="x"),
+            dict(studio=dict(topic="전통 건축")), dict(question="https://example.org"), dict(entries=3)):
+    check("① 원화 입력 거절 " + str(err), ask(**dict(ART_REQ, **err))[0] == 400)
+
+BRAIN = Path(TMP) / "brain"
+NATIVE = []
+
+
+def image_run(args, q, t, cwd, **kw):
+    import uuid
+    cid = str(uuid.uuid4())
+    name = re.search(r"ImageName (study_[0-9a-f]+)", q)[1]
+    NATIVE.append((args, name))
+    stamp = Path(cwd)
+    scene = BRAIN / cid
+    scene.mkdir(parents=True)
+    params = dict(Prompt="ocean", ImageName=name, AspectRatio="9:16")
+    if MODE.get("paths"):
+        params["ImagePaths"] = ["opaque"]
+    payload = dict(toolCall=dict(name="generate_image", args=params), hookEventName="PreToolUse", conversationId=cid)
+    if not MODE.get("no_hook"):
+        try:
+            ART.permit(payload, stamp, name)
+        except ValueError:
+            pass
+    init = dict(event="init", conversation_id=cid, init=dict(agent="council-illustrator"))
+    err = MODE.get("err")
+    tool = dict(name="generate_image", parameters=params)
+    if err:
+        tool["error"] = dict(message="HTTP 503")
+    part = dict(conversation_id=cid, step_index=3, tool_info=tool, state="ERROR" if err else "DONE")
+    ev = [init, dict(event="step_update", step_update=part)]
+    if MODE.get("lost"):
+        ev.pop()
+    if MODE.get("twice"):
+        ev.append(dict(event="step_update", step_update=dict(part, step_index=5)))
+    if MODE.get("missing"):
+        pass
+    else:
+        img = scene / (name + "_1024.png")
+        img.write_bytes(png(288, 288 if MODE.get("square") else 512, 35))
+        if MODE.get("stale"):
+            os.utime(img, (60, 60))
+    ev.append(dict(event="result", result=dict(status="SUCCESS", response="FINISHED")))
+    return 0, "\n".join(json.dumps(o) for o in ev), "", ""
+
+
+def art_request(**opts):
+    reset(**opts)
+    NATIVE.clear()
+    with patch.object(m, "run_cli", image_run), patch.object(ART, "_brain", lambda: BRAIN), \
+            patch.dict(m.ENGINE_DEFS["gemini"], {"fn": m.ask_gemini}):
+        return ask(**dict(ART_REQ, **opts.get("body", {})))
+
+
+probe_dir = Path(TMP) / "gate-probe"
+probe_dir.mkdir()
+filename = "study_8901abe19fa3"
+params = dict(Prompt="ocean", ImageName=filename, AspectRatio="9:16")
+event = dict(toolCall=dict(name="generate_image", args=params), hookEventName="PreToolUse",
+             conversationId="ba1043a8-2728-490f-a1ef-d98d4fd51fd7")
+ART._agent(probe_dir, filename)
+
+
+def probe(action):
+    res = subprocess.run([sys.executable, "-IBS", ART.__file__, "--guard", str(probe_dir), filename],
+                         input=json.dumps(action).encode(), capture_output=True, timeout=10)
+    return (json.loads(res.stdout) or {}).get("decision")
+
+
+for error in (dict(ImagePaths=["bad"]), dict(ImageName="file"), dict(AspectRatio="2:2"), dict(Unknown="x")):
+    bad_tool = dict(event["toolCall"], args=dict(params, **error))
+    check("① 실행 전 거절 " + str(error), probe(dict(event, toolCall=bad_tool)) == "deny")
+check("① 다른 도구 거절", probe(dict(event, toolCall=dict(event["toolCall"], name="other"))) == "deny")
+check("① 원래 권한 따라 단 한 번", probe(event) == "allow" and probe(event) == "deny")
+
+if FFMPEG:
+    st, _, j, g = art_request()
+    check("① 원화 실물과 결과 머리", st == 200 and g.get("status") == "원화 검토 가능" and not g["adopted"]["done"]
+          and "독립 검수 2/2" in CE.head_agree(dict(design=j["_dsg"]))["line"] and "원화" in CE.gallery_html(j["run_dir"], j["id"]),
+          (g.get("notes"), j.get("error"), j.get("final_md", "")[:220]))
+    check("① agy 단독 1장 · 독립 두 곳 · 외부 생성기·추가 호출 없음", len(NATIVE) == 1 and "--dangerously-skip-permissions" not in NATIVE[0][0]
+          and not FakeComfy.graphs and {s["seat"] for s in j.get("seat_calls", [])} == {"claude", "codex", "gemini"}
+          and sorted(c["seat"] for c in CALLS) == ["claude", "codex"] and all(c["files"] == ["S1-1.png"] for c in CALLS))
+    for code in ("err", "twice", "missing", "paths", "stale", "lost", "no_hook"):
+        _, _, j, g = art_request(**{code: True})
+        check("① CLI 성공만으로 원화 인정 안 함 " + code, len(NATIVE) == 1 and not g.get("cands") and not CALLS
+              and g.get("status") == "보류" and not g["adopted"]["done"] and not FakeComfy.graphs, g.get("notes"))
+    _, _, j, g = art_request(err=True)
+    check("① 용량 부족과 성공 응답 구분", "503" in j.get("final_md", ""))
+    _, _, j, g = art_request(body=dict(engines=["codex", "gemini"]))
+    check("① 다른 회사 2곳 없으면 호출 전 보류", not NATIVE and not g.get("cands") and g.get("status") == "보류")
+    _, _, j, g = art_request(square=True)
+    check("① 원본 구도 차이 보류", g.get("status") == "보완 필요" and "3%" in j["final_md"] and g.get("cands"))
+    _, _, j, g = art_request(no_observation=True)
+    check("① 그림 위치를 보지 않은 점수 제외", g.get("status") == "보완 필요" and not j["_dsg"]["n_reviews"])
+    _, _, j, g = art_request(body=dict(limits=dict(seat_calls=2)))
+    check("① 검수 예산이 모자라면 그리기 전 중지", g.get("status") == "보류" and not NATIVE and not CALLS)
+    with patch.dict(m.CFG["gemini"], {"backend": "api"}):
+        _, _, j, g = art_request()
+    check("① API 연결이면 호출 전 중지", not NATIVE and not CALLS and g.get("status") == "보류")
+else:
+    skip("① 원화 도구 중계", "ffmpeg 없음")
+
 i4 = P(question="등대", design_form="image", studio=dict(shots="99", sec="x", aspect="16:9"))["studio"]
 check("① 컷 수 상한 6 · 숫자가 아니면 기본값", i4["shots"] == 6 and i4["sec"] == 4 and i4["aspect"] == "16:9", i4)
 
