@@ -137,4 +137,4 @@ python -X utf8 -B tests/test_review_ui.py  # 선택 사항으로 Playwright와 C
 
 ## 라이선스
 
-[MIT](LICENSE) · 번들한 서드파티 파일은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+[© 2026 digimom321-code. 모든 권리 보유.](LICENSE) 허락 없이 복제, 수정, 배포할 수 없습니다. · 번들한 서드파티 파일은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
