@@ -372,6 +372,11 @@ def prepare(data, info, job=None):
                      and "codex" in job.get("engines", ["codex"]))
     blocked = bool(missing and not (remote or alternate))
     notes, kit, examples = _usage(task, form, mode, question)
+    review_points = []
+    if mode == "prepro":
+        from council_video_review import select
+        spec = info.get("studio") or {}
+        review_points = list(select(question, revision=spec.get("phase") == "review").values())
     if requested != form:
         notes.insert(0, "이미지 공모는 기존 규칙에 따라 SVG로 처리한다.")
     if remote:
@@ -400,7 +405,7 @@ def prepare(data, info, job=None):
                 tools=[dict(id=k, name=LABEL[k], required=k in must, state=s, label=STATES[s])
                        for k, s in states.items()],
                 notes=notes, fixes=fixes, kit=kit, examples=examples if states["qa"] == "tested" else [],
-                discovery=catalog)
+                discovery=catalog, review_points=review_points)
 
 
 def preview(data):

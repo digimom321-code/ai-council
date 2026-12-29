@@ -439,6 +439,8 @@ def cmd_design_tools(a):
         print(json.dumps(d, ensure_ascii=False))
     else:
         print(d["summary"])
+        for point in d.get("review_points", []):
+            print("  " + point["title"] + " · " + point["test"])
         for required, label in ((True, "필수"), (False, "선택")):
             group = [r["name"] + " (" + r["label"] + ")" for r in d["tools"] if r["required"] == required]
             if group:

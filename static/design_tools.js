@@ -26,6 +26,7 @@
   }
   function render(data, source) {
     body.replaceChildren();
+    body.scrollTop = 0;
     el('dt-kind').textContent = source;
     details.dataset.state = data.status || 'error';
     el('dt-summary').textContent = data.error || data.summary || '점검 결과를 확인할 수 없습니다.';
@@ -37,6 +38,21 @@
     if (missing.length) row('필수 도구 미비', missing.map(t => t.name + ' · ' + t.label), 'dt-alert');
     if (found.length) row('필수 도구 확인', [found.map(t => t.name).join(' · ')]);
     if (data.mode === 'prepro') row('필수 제작 도구', ['없음 · 글로만 기획']);
+    if (data.mode === 'prepro' && data.review_points?.length) {
+      const group = document.createElement('section');
+      group.className = 'dt-review';
+      const heading = document.createElement('strong');
+      heading.textContent = '이번 기획에서 확인할 것 · ' + data.review_points.length;
+      const list = document.createElement('dl');
+      for (const point of data.review_points) {
+        const name = document.createElement('dt'), note = document.createElement('dd');
+        name.textContent = point.title;
+        note.textContent = point.test;
+        list.append(name, note);
+      }
+      group.append(heading, list);
+      body.append(group);
+    }
     row('준비 방법', data.fixes, data.blocked ? 'dt-alert' : '');
     const qa = data.tools.find(t => t.id === 'qa');
     if (qa) row('독립 검수', [qa.label + (qa.state === 'tested' ? ' · ' + data.kit.join(', ') : '')]);
