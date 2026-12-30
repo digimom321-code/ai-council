@@ -9,7 +9,7 @@
 #design-tools button:hover {background:#e8eef6;}
 #dt-kind {color:var(--sub); font-size:12px; margin-left:auto;}
 #dt-details summary {margin-top:8px; cursor:pointer; color:var(--navy); font-weight:600;
-  overflow-wrap:anywhere; text-underline-offset:3px;}
+  overflow-wrap:anywhere; word-break:keep-all; text-underline-offset:3px;}
 #dt-details summary:hover {text-decoration:underline;}
 #dt-details:is([data-state="blocked"],[data-state="error"]) summary {color:var(--err);}
 #dt-details[data-state="conditional"] summary {color:#77581a;}
@@ -20,7 +20,12 @@
 #dt-body .dt-row>strong {color:var(--navy-deep); font-weight:600;}
 #dt-body .dt-review {margin:6px 0 10px; padding:11px 13px; background:white; border-left:3px solid var(--navy);
   word-break:keep-all; overflow-wrap:anywhere;}
-#dt-body .dt-review strong {color:var(--navy-deep); font-size:14px;}
+#dt-body .dt-review-choices {display:flex; flex-wrap:wrap; gap:5px;}
+#dt-body .dt-review button {font-size:13px; font-weight:600; padding:5px 11px;}
+#dt-body .dt-review button[aria-pressed="true"] {background:var(--navy); color:#fff; border-color:var(--navy);}
+#dt-body .dt-review button:focus-visible {outline:2px solid var(--navy); outline-offset:2px;}
+#dt-body .dt-review p {margin:8px 0; font-size:12px; color:var(--sub);}
+#dt-body .dt-review small {display:block; font-weight:400; color:var(--sub); font-size:12px;}
 #dt-body .dt-review dl {display:grid; grid-template-columns:145px minmax(0,1fr);
   gap:8px 14px; margin:9px 0 0;}
 #dt-body .dt-review dt {font-weight:600; color:var(--navy);}
@@ -33,7 +38,13 @@
   #dt-kind {margin-left:0; width:100%;}
   #dt-body .dt-row {grid-template-columns:1fr; gap:2px;}
   #dt-body .dt-review dl {grid-template-columns:1fr; gap:2px;}
-  #dt-body .dt-review dd:not(:last-child) {margin-bottom:8px;}
+  #dt-body .dt-review dd:not(:last-child) {padding-bottom:9px; margin-bottom:7px; border-bottom:1px solid #edf0f4;}
+  #dt-body .dt-review small {display:inline; margin-left:7px;}
+  #dt-body .dt-review button {min-height:38px; padding:5px 6px; flex:1 1 auto;}
+}
+@media(max-width:360px) {
+  #dt-body .dt-review {padding:10px 7px;}
+  #dt-body .dt-review button {font-size:12px; padding:5px 3px;}
   .ask.kind-design #kdsg {min-width:0; max-width:100%;}
   .ask.kind-design #kdsg :is(select,input) {max-width:100%;}
 }

@@ -174,9 +174,10 @@ def review_revision(job, spec):
     roles = {k: focus.get(k, "관객 관점") for k in reviewers}
     question = CE._task(job)
     brief = f"확정한 검토 형식 · {spec['aspect']} · {spec['duration_ms']}ms\n" + question
-    points = VR.select(question, revision=True)
+    points = VR.select(question, revision=True, aspect=spec.get("aspect"))
     result = dict(spec=spec, roles=roles, proposals={}, director="", board={}, checks={},
-                  revision=question, holds=[], produce=False, review_points=points)
+                  revision=question, holds=[], produce=False, review_points=points,
+                  screening_points=VR.screening(points))
     if len(reviewers) < 2:
         result["holds"].append("작성자를 제외한 독립 검토자 부족")
         return result
@@ -237,10 +238,11 @@ def confer(job, spec):
                 break
     question = CE._task(job)
     brief = f"화면 {spec['aspect']} · 전체 {spec['duration_ms']}ms\n" + question
-    points = VR.select(question)
+    points = VR.select(question, aspect=spec.get("aspect"))
     reasons = []
     result = dict(spec=spec, roles={k: role for k, (role, _) in roles.items()}, proposals={},
-                  director="", board={}, checks={}, holds=reasons, produce=False, review_points=points)
+                  director="", board={}, checks={}, holds=reasons, produce=False, review_points=points,
+                  screening_points=VR.screening(points))
 
     def propose(k):
         title, scope = roles[k]

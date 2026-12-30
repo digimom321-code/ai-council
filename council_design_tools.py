@@ -372,11 +372,14 @@ def prepare(data, info, job=None):
                      and "codex" in job.get("engines", ["codex"]))
     blocked = bool(missing and not (remote or alternate))
     notes, kit, examples = _usage(task, form, mode, question)
-    review_points = []
-    if mode == "prepro":
-        from council_video_review import select
-        spec = info.get("studio") or {}
-        review_points = list(select(question, revision=spec.get("phase") == "review").values())
+    review_points, screening_points = [], []
+    spec = info.get("studio") or {}
+    if mode == "prepro" or (mode == "team" and form == "video"):
+        from council_video_review import select, screening
+        points = select(question, revision=spec.get("phase") == "review", aspect=spec.get("aspect"))
+        if mode == "prepro":
+            review_points = list(points.values())
+        screening_points = list(screening(points).values())
     if requested != form:
         notes.insert(0, "이미지 공모는 기존 규칙에 따라 SVG로 처리한다.")
     if remote:
@@ -405,15 +408,16 @@ def prepare(data, info, job=None):
                 tools=[dict(id=k, name=LABEL[k], required=k in must, state=s, label=STATES[s])
                        for k, s in states.items()],
                 notes=notes, fixes=fixes, kit=kit, examples=examples if states["qa"] == "tested" else [],
-                discovery=catalog, review_points=review_points)
+                discovery=catalog, review_points=review_points, screening_points=screening_points)
 
 
 def preview(data):
-    """Read only the four documented fields. No attachments, paths, settings or tool arguments."""
+    """Only a short brief and enum choices. Never forward authors, public queries, files or settings."""
     import council_eng
-    fields = {"design_mode": MODES, "design_form": FORMS, "design_task": (*TASKS, "auto")}
+    fields = {"design_mode": MODES, "design_form": FORMS, "design_task": (*TASKS, "auto"),
+              "phase": ("pitch", "review"), "aspect": ("9:16", "16:9", "1:1")}
     if not isinstance(data, dict) or set(data) - {*fields, "question"}:
-        raise ValueError("도구 확인에는 방식·산출물·작업·짧은 설명만 입력할 수 있습니다.")
+        raise ValueError("도구 확인에는 방식·산출물·작업·단계·비율과 짧은 설명만 입력할 수 있습니다.")
     for k, keys in fields.items():
         if not isinstance(data.get(k, ""), str) or data.get(k, "") not in ("", *keys):
             raise ValueError("작업, 방식 또는 산출물 선택을 확인하세요.")
@@ -426,7 +430,16 @@ def preview(data):
             q = "영상"
         elif data.get("design_mode") == "team":
             q = "이미지"
-    fields = dict(data, question=q.strip() or "시안")
+    fields = {k: data[k] for k in ("design_mode", "design_form", "design_task") if k in data}
+    opts = {k: data[k] for k in ("phase", "aspect") if data.get(k)}
+    mode = data.get("design_mode")
+    if "phase" in opts and mode != "prepro":
+        raise ValueError("기획 단계는 영상 기획만 선택했을 때 쓸 수 있습니다.")
+    if "aspect" in opts and not (mode == "prepro" or mode == "team" and data.get("design_form") == "video"):
+        raise ValueError("이 점검에서 비율은 영상 기획이나 팀 영상에만 씁니다.")
+    if opts:
+        fields["studio"] = opts
+    fields["question"] = q.strip() or "시안"
     _, info = council_eng.prepare(fields, {"kind_used": "design"})
     return prepare(data, info, dict(kind="design"))
 

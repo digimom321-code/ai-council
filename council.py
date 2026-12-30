@@ -426,6 +426,9 @@ def cmd_design_tools(a):
         if a.question:
             print("서버 점검에는 설명을 보내지 않습니다. 작업과 방식만 선택하세요.", file=sys.stderr)
             return 1
+        if a.phase or a.aspect:
+            print("기획 단계와 화면 비율은 --server를 빼고 이 기기에서 점검하세요.", file=sys.stderr)
+            return 1
         if not _alive():
             print("실행 중인 합의부 서버가 없습니다. --server를 빼면 이 기기에서만 확인합니다.", file=sys.stderr)
             return 1
@@ -434,13 +437,17 @@ def cmd_design_tools(a):
             print(d.get("error") or "서버의 도구 점검 기능을 확인하세요.", file=sys.stderr)
             return 1
     else:
-        d = DT.preview(dict(data, question=a.question))
+        d = DT.preview(dict(data, question=a.question, phase=a.phase, aspect=a.aspect))
     if a.json:
         print(json.dumps(d, ensure_ascii=False))
     else:
         print(d["summary"])
         for point in d.get("review_points", []):
             print("  " + point["title"] + " · " + point["test"])
+        if d.get("screening_points"):
+            print("실물에서 확인할 것 · 시사 전")
+            for point in d["screening_points"]:
+                print("  " + point["title"] + " · " + point["test"])
         for required, label in ((True, "필수"), (False, "선택")):
             group = [r["name"] + " (" + r["label"] + ")" for r in d["tools"] if r["required"] == required]
             if group:
@@ -500,6 +507,8 @@ def main(argv=None):
                    choices=("auto", "blog", "vlog", "promo", "post", "general"))
     p.add_argument("--design-form", "--form", default="", choices=("svg", "html", "image", "video", "pptx"))
     p.add_argument("--design-mode", "--mode", default="", choices=("prepro", "keyart", "team", "contest"))
+    p.add_argument("--phase", default="", choices=("pitch", "review"), help="기획안 또는 수정안 재심 점검")
+    p.add_argument("--aspect", default="", choices=("9:16", "16:9", "1:1"), help="영상 기획·팀 영상 비율 점검")
     p.add_argument("-q", "--question", default="", help="이 기기에서만 분류할 짧은 설명")
     p.add_argument("--server", action="store_true", help="실행 중인 서버의 도구만 확인")
     p.add_argument("--json", action="store_true")

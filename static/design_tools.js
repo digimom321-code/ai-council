@@ -24,6 +24,53 @@
     wrap.append(name, list);
     body.append(wrap);
   }
+  function review(data) {
+    const plan = data.mode === 'prepro' ? data.review_points : [];
+    const watch = data.screening_points;
+    if (!plan?.length && !watch?.length) return;
+    const group = document.createElement('section');
+    group.className = 'dt-review';
+    const choices = document.createElement('div');
+    choices.className = 'dt-review-choices';
+    choices.setAttribute('role', 'group');
+    choices.setAttribute('aria-label', '확인할 단계');
+    const hint = document.createElement('p');
+    const list = document.createElement('dl');
+    list.id = 'dt-questions';
+    list.setAttribute('aria-live', 'polite');
+    const channels = {viewed: '재생', heard: '청취', both: '재생·청취'};
+    function option(title, rows, help, screening) {
+      if (!rows?.length) return;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = title + ' · ' + rows.length;
+      button.setAttribute('aria-controls', list.id);
+      button.setAttribute('aria-pressed', 'false');
+      choices.append(button);
+      function display() {
+        for (const b of choices.children) b.setAttribute('aria-pressed', String(b === button));
+        hint.textContent = help;
+        list.replaceChildren();
+        for (const point of rows) {
+          const name = document.createElement('dt'), note = document.createElement('dd');
+          name.textContent = point.title;
+          if (screening && channels[point.needs]) {
+            const tag = document.createElement('small');
+            tag.textContent = channels[point.needs];
+            name.append(tag);
+          }
+          note.textContent = point.test;
+          list.append(name, note);
+        }
+      }
+      button.addEventListener('click', display);
+      if (choices.children.length === 1) display();
+    }
+    option('기획 검토', plan, '글로 확인할 내용입니다. 짧은 의견은 앞선 문답과 기준판을 함께 적어 주세요.', false);
+    option('실물 시사', watch, '시사 전입니다. 영상과 소리를 확인한 뒤 해당 판의 시각과 근거를 남깁니다.', true);
+    group.append(choices, hint, list);
+    body.append(group);
+  }
   function render(data, source) {
     body.replaceChildren();
     body.scrollTop = 0;
@@ -38,21 +85,7 @@
     if (missing.length) row('필수 도구 미비', missing.map(t => t.name + ' · ' + t.label), 'dt-alert');
     if (found.length) row('필수 도구 확인', [found.map(t => t.name).join(' · ')]);
     if (data.mode === 'prepro') row('필수 제작 도구', ['없음 · 글로만 기획']);
-    if (data.mode === 'prepro' && data.review_points?.length) {
-      const group = document.createElement('section');
-      group.className = 'dt-review';
-      const heading = document.createElement('strong');
-      heading.textContent = '이번 기획에서 확인할 것 · ' + data.review_points.length;
-      const list = document.createElement('dl');
-      for (const point of data.review_points) {
-        const name = document.createElement('dt'), note = document.createElement('dd');
-        name.textContent = point.title;
-        note.textContent = point.test;
-        list.append(name, note);
-      }
-      group.append(heading, list);
-      body.append(group);
-    }
+    review(data);
     row('준비 방법', data.fixes, data.blocked ? 'dt-alert' : '');
     const qa = data.tools.find(t => t.id === 'qa');
     if (qa) row('독립 검수', [qa.label + (qa.state === 'tested' ? ' · ' + data.kit.join(', ') : '')]);
@@ -86,6 +119,10 @@
     const version = serial;
     const data = {design_task: el('dt-task').value, design_form: el('k-form').value,
                   design_mode: el('k-dmode').value};
+    if (data.design_mode === 'prepro') data.phase = el('k-planphase').value;
+    if (data.design_mode === 'prepro' || (data.design_mode === 'team' && data.design_form === 'video')) {
+      if (el('k-asp').value) data.aspect = el('k-asp').value;
+    }
     if (includeText) data.question = el('q').value.trim();
     const source = includeText && data.question ? '입력 내용 반영' : '선택 항목 기준 예시';
     const ctrl = pending = new AbortController();
@@ -112,7 +149,7 @@
     }
   }
   el('dt-check').addEventListener('click', () => preview(true));
-  for (const id of ['dt-task', 'k-form']) el(id).addEventListener('change', () => preview());
+  for (const id of ['dt-task', 'k-form', 'k-asp']) el(id).addEventListener('change', () => preview());
   el('q').addEventListener('input', () => {
     if (!panel.hidden && el('dt-kind').textContent !== '선택 항목 기준 예시') {
       invalidate();

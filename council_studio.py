@@ -30,6 +30,7 @@ import urllib.request
 
 import council_eng as CE
 import council_media as CMED
+import council_video_review as VR
 
 DEFAULT = {
     "enabled": True,
@@ -1136,6 +1137,7 @@ def screening_holds(review, film, minimum):
     if (film.get("inspect") or {}).get("audio") is not False and not any(
             b.get("heard") and "sound" in b["scores"] for b in by.values()):
         reasons.append("소리를 듣고 시점을 기록한 좌석이 없음")
+    reasons.extend(VR.screening_holds(review))
     for k, detail in (review.get("blocks") or {}).items():
         reasons.append(f"시사 중대 결함 · {k} · {detail}")
     return reasons
@@ -1152,9 +1154,22 @@ def _observation(value, film):
     return f"{t:g}초 · {_s(note, 180)}"
 
 
+def _screening_points(job, sp):
+    # Re-select from this job's brief. Never load another run or accept a user's old verdicts.
+    return VR.screening(VR.select(CE._task(job), aspect=sp.get("aspect")))
+
+
 def screen(job, sp, form, plan, cut, film, gd, judges, label):
     """⑨ 시사 — 완성본을 보고 부서별로 고칠 점을 돌려보낸다. → dict(by, mean, asks={부서: [지적]})."""
     ws = _show(job, label, gd, {"완성본": film})
+    points = _screening_points(job, sp)
+    guide, fields = VR.screening_prompt(points)
+    source = film.get("preview") or film.get("video")
+    if source != film.get("video"):
+        guide += "미리보기 영상이다. 원본 해상도의 선과 질감은 미확인으로 둔다.\n"
+    schema = dict(viewed=dict(sec=0.5, what=""), heard=dict(sec=0.5, what=""), block="",
+                  story=4, picture=4, motion=3, sound=None, edit=4,
+                  fixes=[dict(dept="motion", shot="S1", what="")], note="", **fields)
     tab = "[편집표]\n" + json.dumps([dict(id=s["id"], **cut[s["id"]]) for s in plan["shots"] if s["id"] in cut], ensure_ascii=False) + "\n"
 
     def one(k):
@@ -1164,16 +1179,21 @@ def screen(job, sp, form, plan, cut, film, gd, judges, label):
                              + _brief(job, sp, form) + _plan_text(plan) + tab
                              + "각 1~5점(5점은 흠을 찾지 못했을 때만): story(이야기가 전해지는가) · picture · motion(살아 움직이는가) · sound(장면과 소리, 쉼의 타이밍, 말이 있으면 그 자연스러움) · edit(컷이 매끄럽게 이어지는가). "
                              "fixes 에는 고치면 눈에 띄게 나아질 것만 부서(motion·sound·edit)와 컷을 정해 세 가지까지 적는다. 없으면 빈 목록. 인물·글자·연결·음향 등 공개를 막는 중대 결함은 block에 시점과 사유를 적고 없으면 빈 문자열."
-                             + _json_ask('{"viewed":{"sec":0.5,"what":""}, "heard":{"sec":0.5,"what":""}, "block":"", "story": 4, "picture": 4, "motion": 3, "sound": null, "edit": 4, "fixes": [{"dept": "motion", "shot": "S1", "what": ""}], "note": ""}'),
+                             + guide + _json_ask(json.dumps(schema, ensure_ascii=False)),
                              "std_screen", "시사", ws)
         return parse_json(out) if ok else None
-    by, asks, blocks = {}, {}, {}
+    by, asks, blocks, evidence = {}, {}, {}, {}
+    info = film.get("inspect") or {}
     for k, v in each(judges, one).items():
         if not isinstance(v, dict):
-            continue
+            v = {}
         if isinstance(v.get("block"), str) and v["block"].strip():
             blocks[k] = _s(v["block"], 240)
-        viewed, heard = _observation(v.get("viewed"), film), _observation(v.get("heard"), film)
+        viewed = _observation(v.get("viewed"), film)
+        heard = _observation(v.get("heard"), film) if info.get("audio") is not False else ""
+        if points:
+            evidence[k] = VR.observe(points, v, float(info.get("duration") or 0),
+                                     viewed=viewed, heard=heard, preview=source != film.get("video"))
         sc = {x: v[x] for x in SCREEN if isinstance(v.get(x), (int, float)) and not isinstance(v.get(x), bool) and 1 <= v[x] <= 5} if v else {}
         if not viewed:
             sc.pop("motion", None)
@@ -1187,7 +1207,9 @@ def screen(job, sp, form, plan, cut, film, gd, judges, label):
                 by[k]["fixes"].append(dict(dept=f["dept"], shot=f["shot"], what=_s(f["what"], 240)))
                 asks.setdefault(f["dept"], []).append(f"{f['shot']}: {_s(f['what'], 240)}")
     v = [sum(b["scores"].values()) / len(b["scores"]) for b in by.values()]
-    return dict(video=film.get("video"), by=by, asks=asks, blocks=blocks, mean=round(sum(v) / len(v), 2) if v else None)
+    return dict(video=film.get("video"), source=source, by=by, asks=asks, blocks=blocks,
+                screening_points=points, screening_evidence=evidence,
+                mean=round(sum(v) / len(v), 2) if v else None)
 
 
 def duel(job, sp, form, old, new, gd, judges, label, ids):
@@ -1195,18 +1217,25 @@ def duel(job, sp, form, old, new, gd, judges, label, ids):
     ab = dict(zip("AB", CE.shuffled(["old", "new"], job["id"] + label)))
     films = {n: dict(old=old, new=new)[w] for n, w in ab.items()}
     ws = _show(job, label, gd, films)
+    points = _screening_points(job, sp)
+    compare = ("\n[두 판의 대조]\n시간이 달라졌다면 같은 행동을 찾는다. why에 A와 B 각각의 시각과 "
+               "달라진 대상, 지킨 기준, 얻은 점과 잃은 점을 적는다. 듣거나 보지 못한 내용은 미확인이다.\n"
+               + "".join(f"- {p['test']}\n" for p in points.values()))
     tab = "".join(f"- {n}: " + " · ".join(f"{x['id']} {x['start']}~{x['end']}초({'정지 그림' if x['still'] else '움직이는 영상'})" for x in f.get("shots") or []) + "\n" for n, f in films.items())
 
     def one(k):
         ok, out, _ = seat_ws(job, k, "[합의부 Design 팀 제작 — ⑨ 견주기] 같은 작품의 두 판 A 와 B 가 작업 폴더에 있다(`A.mp4`·`B.mp4`, 재생할 수 없으면 `A.png`·`B.png`). "
                              "어느 쪽이 처음인지는 가렸다. 둘 다 열어 보고 관객에게 내보일 쪽을 고른다. 달라진 컷은 컷마다도 고른다 — 나은 쪽끼리 다시 이어 붙인다. "
                              "장면 그림만 보고 움직임을 짐작하지 말고, 아래 표의 정지 그림·움직이는 영상을 참고한다.\n" + _brief(job, sp, form) + "[컷의 자리]\n" + tab
-                             + "[달라진 컷] " + ", ".join(ids) + _json_ask('{"better": "A 또는 B 또는 same", "shots": {"S1": "A 또는 B 또는 same"}, "why": ""}'), "std_duel", "견주기", ws)
+                             + "[달라진 컷] " + ", ".join(ids) + compare + _json_ask('{"better": "A 또는 B 또는 same", "shots": {"S1": "A 또는 B 또는 same"}, "why": ""}'), "std_duel", "견주기", ws)
         v = parse_json(out) if ok else {}
         say = lambda b: ab.get(str(b or "").strip(), "same" if str(b).strip().lower() == "same" else None)
         per = v.get("shots") if isinstance(v.get("shots"), dict) else {}
         top = say(v.get("better"))
-        return dict({s: say(per.get(s)) or top for s in ids}, all=top) if top else None
+        why = _s(v.get("why"), 500) if isinstance(v.get("why"), str) else ""
+        if why:
+            why = ("A가 앞 판, B가 고친 판" if ab["A"] == "old" else "A가 고친 판, B가 앞 판") + " · " + why
+        return dict({s: say(per.get(s)) or top for s in ids}, all=top, why=why) if top else None
     return {k: v for k, v in each(judges, one).items() if v}
 
 
@@ -1250,7 +1279,8 @@ def refix(job, sp, form, plan, chosen, gd, where, c, rnd, judges, g, notes, best
         else:
             notes.append("나은 컷끼리 잇기 실패 — 표가 많은 판을 그대로 씀")
             out, kept = (out, kept) if win["all"] == "new" else (keep, "앞 판")
-    g["duel"] = dict(vote={k: v["all"] for k, v in vote.items()}, shots={s: win[s] for s in ids}, changed=sorted(fx), kept=kept)
+    g["duel"] = dict(vote={k: v["all"] for k, v in vote.items()}, shots={s: win[s] for s in ids},
+                     reasons={k: v.get("why", "") for k, v in vote.items()}, changed=sorted(fx), kept=kept)
     return out
 
 
@@ -1481,7 +1511,8 @@ def final_md(job, g):
     L.append("- 채택본 `work/adopted/`" + (f" · 사본 `{ad['out']}`" if ad.get("out") else "") + (f" · 사본 실패 {ad['out_err']}" if ad.get("out_err") else "")
              if ad.get("done") else f"- 채택하지 않음 — {ad.get('why')}")
     paid = CE._truthy(conf()["voice"].get("paid")) and any(v["narration"] for v in g["cut"].values())
-    L.append("- 비용 — 구독 좌석과 로컬 모델만 씀(" + ("유료 호출은 내레이션 음성뿐)" if paid else "유료 API 호출 0)"))
+    L.append("- 비용 설정 · " + ("유료로 설정한 부분은 내레이션 음성뿐이다." if paid else "이 편집표에 유료 내레이션 설정이 없다.")
+             + " 실제 호출과 차감은 별도 기록으로 확인한다.")
     if plan:
         L += ["", "## 2. 누가 무엇을 맡았나", "", "| 일 | 좌석 |", "|---|---|",
               "| 기획 회의 | " + ", ".join(lab(x["seat"]) for x in g["ideas"]) + " |", f"| 감독 통합 | {lab(g['director'])} |"]
@@ -1519,6 +1550,12 @@ def final_md(job, g):
             L.append(f"- 고친 부서 {', '.join(DEPTS[d][0] for d in g['duel']['changed'])} → 앞 판과 견주어 {g['duel']['kept']}을 씀("
                      + " · ".join(f"{lab(k)} {dict(new='고친 판', old='앞 판', same='같음')[v]}" for k, v in g["duel"]["vote"].items())
                      + " / 컷마다 " + " · ".join(f"{s} {dict(new='고친 것', old='앞 것')[v]}" for s, v in g["duel"]["shots"].items()) + ")")
+            L += [f"  - {lab(k)} · {cell(why) or '대조 근거 미제출'}"
+                  for k, why in g["duel"].get("reasons", {}).items()]
+        if g.get("first_screen"):
+            L += VR.screening_report(g["first_screen"], cell, "수정 전 시사")
+        if sc:
+            L += VR.screening_report(sc, cell, "최종 시사" if g.get("first_screen") else "시사")
         for x in g["cands"]:
             L += [f"- {x['id']}{' (고름)' if x['id'] in g['chosen'].values() else ''} · {lab(k)} {b['total']}/15: {b['fix'] or b['note'] or '—'}" + (" · 본뜸 지적" if b["copy"] else "")
                   for k, b in x["by"].items()]
