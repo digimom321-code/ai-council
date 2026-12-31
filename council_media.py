@@ -535,11 +535,19 @@ def newpc_busy(name=None, hc=None):
         d = json.loads(out.decode("utf-8", "replace").strip().splitlines()[-1])
     except Exception:
         return dict(busy=True, why=f"접속 실패({(err or 'rc ' + str(rc))[:80]}) — 바쁨으로 봄", reach=False, marks=rs)
-    u = _num(d.get("util"))
-    if u is None:
+    u, per, th = _num(d.get("util")), "", float(nb.get("gpu_util_pct") or 30)
+    cards = [(_num(c[0]), _num(c[1])) for c in (d.get("cards") or []) if len(c) == 2]
+    if len(cards) > 1 and all(c[0] is not None for c in cards):     # 카드가 둘 이상 — 한 장이라도 비어 있으면 GPU 로는 바쁘지 않다
+        need = float(nb.get("gpu_min_free_mb") or 0)
+        free = [i for i, (x, f) in enumerate(cards) if x < th and (f is None or f >= need)]
+        per = "(" + " · ".join(f"{i}번 {x:.0f}%" + ("" if f is None else f" 빈 {f:.0f}MB") for i, (x, f) in enumerate(cards)) + ")"
+        u = cards[free[0]][0] if free else min(c[0] for c in cards)
+        if not free:
+            rs.insert(0, f"GPU 카드 모두 바쁨{per}")
+    elif u is None:
         rs.insert(0, "GPU 못 잼(nvidia-smi) — 바쁨으로 봄")
         u = 0
-    elif u >= float(nb.get("gpu_util_pct") or 30):
+    elif u >= th:
         rs.insert(0, f"GPU {u:.0f}%")
     if d.get("procs"):
         rs.append("작업 프로세스 " + "; ".join(d["procs"])[:120])
@@ -551,7 +559,7 @@ def newpc_busy(name=None, hc=None):
     om = [x for x in (d.get("ollama") or []) if not any(str(x).lower().startswith(a) for a in allow)]
     if om:
         rs.append("Ollama 다른 모델 " + ", ".join(om)[:80])
-    return dict(busy=bool(rs), why=(" · ".join(rs) if rs else f"GPU {u:.0f}%"), util=u, reach=True, procs=d.get("procs") or [],
+    return dict(busy=bool(rs), why=(" · ".join(rs) if rs else f"GPU {u:.0f}%{per}"), util=u, reach=True, procs=d.get("procs") or [],
                 ollama=d.get("ollama") or [], locks=d.get("locks") or [], marks=rs, tools=d.get("tools") or {}, worker=d.get("host"))
 
 
@@ -609,11 +617,20 @@ def out(o):
 def gpu():
     r=[]
     try:
-        o=subprocess.run(["nvidia-smi","--query-gpu=utilization.gpu,memory.used","--format=csv,noheader,nounits"],capture_output=True,text=True,timeout=20,creationflags=NW).stdout
+        o=subprocess.run(["nvidia-smi","--query-gpu=utilization.gpu,memory.used,memory.free","--format=csv,noheader,nounits"],capture_output=True,text=True,timeout=20,creationflags=NW).stdout
         for ln in o.strip().splitlines():
-            a=[x.strip() for x in ln.split(",")];r.append((float(a[0]),float(a[1])))
+            a=[x.strip() for x in ln.split(",")];r.append((float(a[0]),float(a[1]),float(a[2]) if len(a)>2 and a[2].isdigit() else None))
     except Exception:pass
     return r
+def per_card(s):
+    n=min([len(g) for g in s] or [0])
+    return [[max(g[i][0] for g in s),min([g[i][2] for g in s if g[i][2] is not None] or [None])] for i in range(n)]
+def sample(k):
+    s=[]
+    for i in range(max(1,k)):
+        if i:time.sleep(1)
+        s.append(gpu())
+    return s
 def alive(pid):
     try:pid=int(pid)
     except (TypeError,ValueError):return False
@@ -688,10 +705,7 @@ elif v=="pull":
             t.add(os.path.join(p,f) if pre else p,arcname=f)
     t.close();sys.stdout.write(base64.b64encode(b.getvalue()).decode()+"\n");sys.stdout.flush()
 elif v=="busy":
-    s=[]
-    for i in range(max(1,int(A.get("samples") or 3))):
-        if i:time.sleep(1)
-        s.append(gpu())
+    s=sample(int(A.get("samples") or 3))
     xs=[x[0] for g in s for x in g];u=max(xs) if xs else None;mem=max([sum(x[1] for x in g) for g in s] or [0])
     procs=[]
     pats=[re.compile(x,re.I) for x in (A.get("proc_patterns") or [])]
@@ -717,7 +731,7 @@ elif v=="busy":
     except Exception:pass
     try:locks=round_locks(A.get("lock_dirs") or [],A.get("lock_skip") or [],float(A.get("lock_fresh_min") or 10))
     except Exception as e:locks=["잠금 확인 실패 "+type(e).__name__]
-    out({"util":u,"mem":mem,"locks":locks,"procs":sorted(set(procs)),"ollama":om,"tools":tools,"host":os.environ.get("COMPUTERNAME","")})
+    out({"util":u,"cards":per_card(s),"mem":mem,"locks":locks,"procs":sorted(set(procs)),"ollama":om,"tools":tools,"host":os.environ.get("COMPUTERNAME","")})
 elif v=="sync":
     want=A.get("want") or "";r={"state":"error","want":want,"head":"","host":os.environ.get("COMPUTERNAME","")}
     ev=dict(os.environ,GIT_TERMINAL_PROMPT="0",GCM_INTERACTIVE="never")
@@ -748,6 +762,11 @@ elif v=="pipe":
     json.dump({"local_root":lh,"draft_dir":"","docs_mirror":"","vault":""},open(sp,"w",encoding="utf-8"))
     os.environ["MULTIAI_SETTINGS"]=sp;os.environ["MULTIAI_LOCAL_HOME"]=lh   # 작업자 기기 settings.json 대신 run 폴더 안 설정(쓰기 = 작업자 폴더 안만)
     sys.path.insert(0,A["multiai"]);os.chdir(d)
+    # 카드가 둘 이상이면 비어 있는 카드(번호가 앞선 것 먼저)에 받아쓰기를 올린다 — CUDA 를 읽기 전에 정해야 한다
+    card=None;cs=per_card(sample(3))
+    if len(cs)>1:
+        free=[i for i,(u,f) in enumerate(cs) if u<float(A.get("util_pct") or 30) and (f is None or f>=float(A.get("min_free_mb") or 0))]
+        if free:card=free[0];os.environ["CUDA_DEVICE_ORDER"]="PCI_BUS_ID";os.environ["CUDA_VISIBLE_DEVICES"]=str(card)
     try:
         import council_media as M
         e=json.load(open(os.path.join(d,"entry.json"),encoding="utf-8"))
@@ -755,7 +774,7 @@ elif v=="pipe":
         r=fn(e,d,A.get("letter") or "A",{"id":A.get("job_id") or "x"})
     except Exception as ex:
         r=dict(err=(type(ex).__name__+": "+str(ex))[:300],mok=False,mdefects=["작업자 예외"])
-    r["host"]=os.environ.get("COMPUTERNAME","");out(r)
+    r["host"]=os.environ.get("COMPUTERNAME","");r["gpu_card"]=card;out(r)
 elif v=="studio":
     sp=os.path.join(d,"worker_settings.json")
     json.dump({"local_root":os.path.join(d,"_local"),"draft_dir":"","docs_mirror":"","vault":""},open(sp,"w",encoding="utf-8"))
@@ -1059,7 +1078,8 @@ def _remote_pipeline(form, entry, gd, letter, jid, where, hc, base, t0):
     rc, out, err = ssh_call(where["ssh"], "push", dict(dir=rdir), stdin=base64.b64encode(_tar_dir(st)), timeout=300, hc=hc)
     if rc != 0:
         return dict(base, err=f"작업자 보내기 실패: {err[:200]}", mok=False, mdefects=["작업자 보내기 실패"], sec_total=round(time.time() - t0, 1))
-    rc, out, err = ssh_call(where["ssh"], "pipe", dict(dir=rdir, form=form, letter=letter, job_id=jid, multiai=hc["multiai"]),
+    rc, out, err = ssh_call(where["ssh"], "pipe", dict(dir=rdir, form=form, letter=letter, job_id=jid, multiai=hc["multiai"],
+                                                    util_pct=conf("newpc_busy").get("gpu_util_pct"), min_free_mb=conf("newpc_busy").get("gpu_min_free_mb")),
                             timeout=int(conf("render_timeout") or 600) + 180, hc=hc)
     try:
         r = json.loads(out.decode("utf-8", "replace").strip().splitlines()[-1])

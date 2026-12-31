@@ -752,6 +752,15 @@ check("⑥ 꺼진 ComfyUI + 바쁜 GPU = 켜지 않고 사유", not r["ok"] and 
 seq = iter(["32, 15000", "0, 16000", "1, 16000", "95, 15500", "0, 16000"])
 CMED._run = lambda a, *r, **k: (0, next(seq), 0.1) if a[0] == "nvidia-smi" else _run(a, *r, **k)
 check("⑥ 잠깐 튄 사용률에는 속지 않음(5번 재어 가운데값)", CST.Comfy(off, wd)._gpu_why() == "")
+def _two(vals):
+    CMED._run = lambda a, *r, **k: ((0, "0\n1\n", 0.1) if "--query-gpu=index" in a else (0, vals[a[a.index("-i") + 1]], 0.1)) if a[0] == "nvidia-smi" else _run(a, *r, **k)
+_two({"0": "97, 1200\n", "1": "2, 15000\n"})
+_cf = CST.Comfy(dict(off, gpu=0), wd)
+check("⑥ 설정 카드가 바쁘면 빈 카드로 옮김", _cf._gpu_why() == "" and _cf.cfg["gpu"] == 1 and CST.free_card(0) == 1, _cf.cfg)
+_two({"0": "97, 1200\n", "1": "88, 900\n"})
+_cf = CST.Comfy(dict(off, gpu=0), wd)
+_why = _cf._gpu_why()
+check("⑥ 두 카드가 다 바쁘면 두 사유를 남기고 설정 카드 그대로", "GPU 0" in _why and "GPU 1" in _why and _cf.cfg["gpu"] == 0 and CST.free_card(0) == 0, _why)
 CMED._run = _run
 check("⑥ ComfyUI 자리가 없으면 사유", "자리 없음" in CST.worker_main(dict(op="gen", comfy=dict(off, root=""), tasks=[]), wd)["why"])
 with open(os.path.join(COMFY_ROOT, "main.py"), "w") as fh:

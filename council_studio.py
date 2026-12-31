@@ -229,6 +229,20 @@ def graph(kind, m, t, src=""):
     raise ValueError(f"모르는 생성 종류 {kind!r}")
 
 
+def gpu_cards():
+    """이 기기의 GPU 카드 번호(nvidia-smi 순서) — 못 읽으면 []."""
+    rc, out, _ = CMED._run(["nvidia-smi", "--query-gpu=index", "--format=csv,noheader,nounits"], 20)
+    return [int(x) for x in (ln.strip() for ln in (out or "").splitlines()) if x.isdigit()] if rc == 0 else []
+
+
+def free_card(want):
+    """카드가 둘 이상이면 설정 카드가 바쁠 때 빈 카드 — 빈 카드가 없거나 한 장이면 설정 그대로."""
+    if len(gpu_cards()) < 2:
+        return want
+    probe = Comfy(dict(conf()["comfy"], gpu=want), "")
+    return probe.cfg["gpu"] if not probe._gpu_why() else want
+
+
 class Comfy:
     """ComfyUI 한 판 — 이미 켜져 있으면 빌려 쓰고(끄지 않음), 꺼져 있으면 켜서 쓰고 끝나면 끈다."""
 
@@ -244,23 +258,40 @@ class Comfy:
             return None
 
     def _gpu_why(self):
-        """쓸 GPU 가 비어 있지 않으면 사유 — 도는 일을 밀어내지 않는다. 순간 튐(화면 그리기 따위)에 속지 않게 여러 번 재어 가운데값으로 본다."""
+        """쓸 GPU 가 비어 있지 않으면 사유. 설정한 카드가 바쁘면 다른 카드를 같은 기준으로 재고, 빈 카드가 있으면 그 카드로 옮겨 ''."""
+        want = self.cfg["gpu"]
+        why = self._card_why(want)
+        if not why:
+            return ""
+        more = [why]
+        for i in gpu_cards():
+            if i == int(want):
+                continue
+            w = self._card_why(i)
+            if not w:
+                self.cfg["gpu"] = i                     # 같은 사전을 쓰는 뒤 단계(합치기의 음성)도 이 카드로
+                return ""
+            more.append(w)
+        return " · ".join(more)
+
+    def _card_why(self, card):
+        """카드 1장이 비어 있지 않으면 사유 — 도는 일을 밀어내지 않는다. 순간 튐(화면 그리기 따위)에 속지 않게 여러 번 재어 가운데값으로 본다."""
         got = []
         for i in range(BUSY_SAMPLES):
             if i:
                 time.sleep(BUSY_STEP)
-            rc, out, _ = CMED._run(["nvidia-smi", "-i", str(self.cfg["gpu"]), "--query-gpu=utilization.gpu,memory.free",
+            rc, out, _ = CMED._run(["nvidia-smi", "-i", str(card), "--query-gpu=utilization.gpu,memory.free",
                                     "--format=csv,noheader,nounits"], 20)
             try:
                 util, free = out.strip().splitlines()[0].split(",")
                 got.append((float(util), float(free)))
             except (ValueError, IndexError):
-                return f"GPU {self.cfg['gpu']} 상태를 읽지 못함(nvidia-smi rc {rc})"
+                return f"GPU {card} 상태를 읽지 못함(nvidia-smi rc {rc})"
         util, free = (sorted(x)[len(x) // 2] for x in zip(*got))
         if util >= float(self.cfg["busy_util"]):
-            return f"GPU {self.cfg['gpu']} 사용률 {util:.0f}% — 다른 작업이 쓰는 중"
+            return f"GPU {card} 사용률 {util:.0f}% — 다른 작업이 쓰는 중"
         if free < float(self.cfg["min_free_mb"]):
-            return f"GPU {self.cfg['gpu']} 빈 메모리 {free:.0f}MB < {self.cfg['min_free_mb']}MB — 다른 작업이 메모리를 잡고 있음"
+            return f"GPU {card} 빈 메모리 {free:.0f}MB < {self.cfg['min_free_mb']}MB — 다른 작업이 메모리를 잡고 있음"
         return ""
 
     def start(self):
@@ -474,7 +505,7 @@ def assemble(req, wd):
         return dict(ok=False, defects=["ffmpeg 없음"])
     W, H = req["size"]
     nm, fps, clips = req.get("out") or "st_final", 30, req["clips"]
-    env = dict(os.environ, CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=str(req.get("gpu", 0)))      # 음성 모델도 생성 GPU 에서(ComfyUI 는 이미 꺼진 뒤)
+    env = dict(os.environ, CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=str(free_card(req.get("gpu", 0))))      # 음성 모델은 생성 GPU 에서, 그 카드가 바쁘면 빈 카드에서(ComfyUI 는 이미 꺼진 뒤)
     notes, subs, at, spoken, ins, chain, when = [], [], 0.0, False, [], [], []
     for i, c in enumerate(clips):
         src, base = os.path.join(wd, c["file"]), float(c["sec"])

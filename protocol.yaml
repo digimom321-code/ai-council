@@ -358,6 +358,7 @@ r5q:                      # 회차 5Q(2026-12-18 — 보고 _state/ROUND5Q_20261
     design_remote: true   # Design 영상·PPT 도 새PC 의 같은 파이프라인으로(끄면 5Q 처럼 「부른 기기에서만」)
   newpc_busy:             # COUNCIL-1S — 윈도 작업자 바쁨 판정 · ①GPU 사용률 표본 최대 ≥ gpu_util_pct ②작업자 프로세스(명령줄 정규식) ③Ollama 허용 밖 모델 ④부른 기기 표지 파일(fresh_min 안 갱신) ⑤상태판 줄 ⑥SSH 실패 = 바쁨 · 기기 값(proc_patterns·caller_marks·board)은 settings.json protocol.r5q.newpc_busy
     gpu_util_pct: 30
+    gpu_min_free_mb: 2000  # 카드가 둘 이상인 작업자: 사용률이 gpu_util_pct 아래이고 빈 메모리가 이 값 이상인 카드가 한 장이라도 있으면 비어 있음 · 영상 받아쓰기는 그 카드(번호가 앞선 것 먼저)에 올린다
     samples: 3
     ssh_timeout: 20
     proc_patterns: []     # 작업자에서 이 정규식에 맞는 명령줄이 돌면 바쁨(예: 색인 빌더) · 기기 값은 settings.json

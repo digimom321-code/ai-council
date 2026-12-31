@@ -132,6 +132,19 @@ check("① Design pptx · 서버 soffice 없음 = 새PC", p5["where"] == "remote
 p6 = CMED.place("engineers", "sim", 0, doc=DOC_NONE, job={})
 check("① sim(python 만) = 서버", p6["where"] == "local", p6)
 
+# 카드 둘 — 한 장이라도 비어 있으면 GPU 로는 바쁘지 않다 · 빈 메모리도 본다
+_real_ssh = CMED.ssh_call
+def _cards(c):
+    CMED.ssh_call = lambda *a, **k: (0, json.dumps(dict(util=max(x[0] for x in c), cards=c, locks=[], procs=[], ollama=[])).encode(), "")
+    st = CMED.newpc_busy("TOOL-PC", dict(ssh="user@tool-pc", os="windows"))
+    return [m for m in st.get("marks", []) if m.startswith("GPU")], st
+_a, _b = _cards([[4, 15000], [35, 9000]]), _cards([[35, 9000], [4, 15000]])
+_c, _d = _cards([[35, 9000], [40, 15000]]), _cards([[2, 100], [35, 15000]])
+check("① 카드 둘 — 한 장이 비면 GPU 사유 없음(0번·1번 어느 쪽이든)", not _a[0] and not _b[0] and _a[1]["util"] == 4 and _b[1]["util"] == 4, (_a, _b))
+check("① 카드 둘 — 둘 다 바쁘거나 남은 카드의 빈 메모리가 모자라면 바쁨 · 사유에 카드별 값",
+      _c[0] == ["GPU 카드 모두 바쁨(0번 35% 빈 9000MB · 1번 40% 빈 15000MB)"] and len(_d[0]) == 1, (_c, _d))
+CMED.ssh_call = _real_ssh
+
 # 실제 기다림 고리 — 처음 바쁨 → 다음 확인 때 빔 = 보냄(waited_s)
 seq = [dict(BUSY), dict(IDLE)]
 CMED.newpc_busy = lambda *a, **k: seq.pop(0) if seq else dict(IDLE)
