@@ -57,7 +57,16 @@ with tempfile.TemporaryDirectory() as v:
         mine = fh.read().replace("## 내 견해\n", "## 내 견해\n\n내가 적은 글\n")
     with open(f, "w", encoding="utf-8") as fh:
         fh.write(mine)
+    rm, held = os.remove, []                             # Windows처럼 열린 파일을 지우면 걸리게 한다
+
+    def strict(x):
+        if os.path.isdir("/proc/self/fd"):
+            held.extend(x for d in os.listdir("/proc/self/fd") if os.path.realpath("/proc/self/fd/" + d) == os.path.realpath(x))
+        rm(x)
+    os.remove = strict
     r = G.write_notes(v, G.build_notes(payload(1), when="2027-01-01"))
+    os.remove = rm
+    check("치울 노트는 닫은 뒤에 지움(Windows)", not held)
     with open(f, encoding="utf-8") as fh:
         check("사람이 고친 노트는 덮지 않음", fh.read() == mine and len(r["kept"]) == 1)
     check("없어진 주장의 노트만 치움", len(r["gone"]) == 1 and "/C_002" in r["gone"][0])

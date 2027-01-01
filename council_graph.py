@@ -215,9 +215,10 @@ def write_notes(vault, notes):
             p = os.path.join(sub, n)
             if n.endswith(".md") and p not in now:
                 with open(p, encoding="utf-8") as fh:
-                    if untouched(fh.read()):
-                        os.remove(p)
-                        r["gone"].append(os.path.relpath(p, root).replace(os.sep, "/"))
+                    ours = untouched(fh.read())
+                if ours:                                # Windows는 열린 파일을 지우지 못하므로 닫은 뒤에 치운다
+                    os.remove(p)
+                    r["gone"].append(os.path.relpath(p, root).replace(os.sep, "/"))
     return r
 
 
