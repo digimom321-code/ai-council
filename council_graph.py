@@ -14,6 +14,8 @@ import re
 
 FOLDER = "60_Synthesis/합의부"
 AGREE = re.compile(r"^(문제\s*없음|원문\s*일치|이상\s*없음|맞음|일치)")
+AGAINST = re.compile(r"^(틀림|틀린|문제\s*있음|오류|잘못|사실과\s*다름|출처에\s*반대)")
+KIND_KO = dict(against="반박", weak="근거 부족", support="지지")
 _URL = re.compile(r"https?://[^\s|)\]]+")
 _DOI = re.compile(r"(?<![\w/.])10\.\d{4,9}/[^\s|)\]·]+")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -56,6 +58,11 @@ def _state(m):
     return "value" if v and v.group(1) == v.group(2) != "0" else "link" if "URL 열림" in m else ""
 
 
+def kind_of(why):
+    """검토 한 건의 방향. support 문제없다고 확인 / against 틀렸다고 반박 / weak 근거가 없거나 모자란다는 지적(그 밖의 지적도 여기)."""
+    return "support" if AGREE.match(why) else "against" if AGAINST.match(why) else "weak"
+
+
 def title_of(question):
     """질문에서 화면과 노트에 쓸 제목. 종류별 지시문 뒤의 「[질문]」부터 보고, 첫 줄이 짧은 머리말이면 다음 줄을 붙인다."""
     q = (question or "").split("\n## 호출자")[0]
@@ -90,7 +97,7 @@ def graph_data(p):
         m = re.sub(r"^\[[^\]]*→[^\]]*\]\s*", "", d.get("claim") or "").strip()
         a, _, b = m.partition(" — ")
         pts.append({"n": d.get("n") or i + 1, "from": frm, "to": to, "claim": a.strip(), "why": b.strip(), "hi": d.get("severity") == "상",
-                    "ok": bool(AGREE.match(b.strip())), "url": (d.get("evidence") or {}).get("url") or ""})
+                    "ok": bool(AGREE.match(b.strip())), "kind": kind_of(b.strip()), "url": (d.get("evidence") or {}).get("url") or ""})
     return dict(seats=seats, points=pts, claims=_claims(p.get("body_md") or "", seat_of))
 
 
@@ -148,10 +155,10 @@ def build_notes(p, title="", when="", project="", kind=""):
             "## 합의부 논의", "", f"- 말한 좌석: {who(c['seats']) or '(없음)'}", f"- 결론의 근거: {'예' if c['core'] else '아니오'}", f"- 다툼: {'있음' if c['disputed'] else '없음'}", ""])
     for x in bad:
         rel = [C[c["n"]] for c in g["claims"] if (c["n"], x["n"]) in near]
-        out[f"{sub}/{Q[x['n']]}.md"] = _front(x["claim"][:120], "council/issue", run, when, project, topic, [f"severity: {'상' if x['hi'] else '중'}"]) + "\n".join([
+        out[f"{sub}/{Q[x['n']]}.md"] = _front(x["claim"][:120], "council/issue", run, when, project, topic, [f"severity: {'상' if x['hi'] else '중'}", f"stance: {KIND_KO[x['kind']]}"]) + "\n".join([
             f"# {Q[x['n']]}", "", draft, "## 물음", "", x["claim"], "", "## 내 견해", "", "## 근거 자료", "", f"- {x['url'] or '(적힌 근거 없음)'}", "",
             "## 이어진 쟁점", "", *[f"- {L(r)}" for r in rel], f"- 허브: {L(hub)}", "", "## 합의부 논의", "",
-            f"- 지적한 좌석: {who([x['from']])}", f"- 지적받은 답: {who([x['to']])}", f"- 지적한 까닭: {x['why'] or '(적지 않음)'}", ""])
+            f"- 갈래: {KIND_KO[x['kind']]}", f"- 지적한 좌석: {who([x['from']])}", f"- 지적받은 답: {who([x['to']])}", f"- 지적한 까닭: {x['why'] or '(적지 않음)'}", ""])
     out[f"{sub}/{hub}.md"] = _front(title, "council/index", run, when, project, topic, ["kind: " + _y(kind)] if kind else []) + "\n".join([
         f"# {hub}", "", draft, "## 물음", "", re.sub(r"(?m)^#{1,2}(?=[ \t])", "###", q)[:2000], "", "## 내 견해", "", "## 근거 자료", "", f"- 합의부 결과: run {run}", "",
         "## 이어진 쟁점", "", *[f"- {L(Q[x['n']])}" for x in bad], "", "## 합의부 논의", "",

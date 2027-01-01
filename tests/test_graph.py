@@ -33,6 +33,9 @@ p = payload()
 g = G.graph_data(p)
 check("그림 자료: 좌석 2, 주장 2", len(g["seats"]) == 2 and len(g["claims"]) == 2)
 check("그림 자료: 문제없다는 확인은 지적과 가름", sorted(x["ok"] for x in g["points"]) == [False, True])
+check("검토 방향: 틀림은 반박, 문제없음은 지지, 근거 없음과 그 밖은 근거 부족",
+      [G.kind_of(x) for x in ("틀림(읽기에 따라)", "문제 있음. 까닭", "문제없음. 일치", "원문 일치", "근거 없음", "조사 불충분")] == ["against", "against", "support", "support", "weak", "weak"]
+      and sorted(x["kind"] for x in g["points"]) == ["against", "support"])
 check("주장 상태: 기계 PASS 는 pass, 링크만 열림은 link", [c["state"] for c in g["claims"]] == ["pass", "link"])
 check("제목: 지시문 뒤 [질문]부터", G.title_of(p["question"]) == "시험 질문")
 n = G.build_notes(p, when="2027-01-01")
