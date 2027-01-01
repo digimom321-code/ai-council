@@ -597,3 +597,6 @@ studio:                   # Design 팀 제작(council_studio.py) — 좌석들�
     gpu: 0
     min_free_mb: 11000    # 쓸 GPU 의 빈 메모리가 이보다 적으면 쓰지 않음
     busy_util: 30
+
+graph_notes:              # 끝난 회차의 주장·지적·좌석을 볼트 60_Synthesis/합의부/ 에 노트로 남김(지식그래프가 읽음 · 사람이 고친 노트는 덮지 않음 · track=TEST 는 쓰지 않음)
+  enabled: true

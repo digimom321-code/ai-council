@@ -376,7 +376,7 @@ row = {x["run_id"]: x for x in CM.read_index()}[RID]
 check("지난 기록 행 — res 「이견 n(채택 a · 기각 r · 미정 u)」", row["res"]["채택"] == 1 and row["res"]["기각"] == 1
       and row["res_label"] == f"이견 {n_iss}(채택 1 · 기각 1 · 미정 {n_iss - 2})", row.get("res_label"))
 html = client.get("/").get_data(as_text=True)
-check("화면 지난 기록 표 — 「이견」 열 · 채택·기각·미정", "<th>이견</th>" in html and "rs['채택']" in html)
+check("화면 지난 기록 목록 — 「서로 검토 n건」(동의한 확인까지 셈) · 채택·기각·미정", "서로 검토 ${rs.n}건" in html and "rs['채택']" in html)
 md_ = CM.run_detail_md(RID)
 check("지난 기록 뷰어 — 이견 목록에 「상태」 열 · 판정 이유", "| 상태 |" in md_ and "다시 보니 원문에 있음" in md_)
 r = client.post("/api/resolve", json={"run_id": RID, "issues": "전부", "status": "보류", "why": "낡음"})

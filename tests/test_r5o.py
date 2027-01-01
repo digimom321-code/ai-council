@@ -326,8 +326,9 @@ check("⑦ 원장 꼴 기본 full · _r5o_relay_style 빈 dict(옛 길)", CS.R5O
 # ═════════════════════════════════ ⑧ 화면 ═════════════════════════════════
 js_r = rd(os.path.join(ROOT, "static", "council_render.js"))
 check("⑧ 결론→근거 연결(linkConcl) · 이어 묻기(followBox·/api/followup) · 늦은 답 재종합 제안 1줄",
-      "function linkConcl" in js_r and "function followBox" in js_r and "/api/followup/" in js_r and "↻ 제안" in js_r)
-check("⑧ 390px 머리 — 좁은 화면에서 결론 2줄 뒤 접힘 · 좌석 표 접힘 · 목차 머리 뒤", "cr-hide" in js_r and "cr-seatsd" in js_r and "tocTop" in js_r)
+      "function linkConcl" in js_r and "function followBox" in js_r and "/api/followup/" in js_r and "그 답까지 넣어 다시 종합" in js_r)
+css_r = rd(os.path.join(ROOT, "static", "council_render.css"))
+check("⑧ 좁은 화면 — 결론은 종합 답변에 한 번만 · 목차는 단추로 펼침 · 표는 한 건씩", "'종합 답변'" in js_r and "'목차'" in js_r and "@container (max-width:799px)" in css_r)
 r = client.post("/api/ask", json=dict(question="회의록 이름 — 날짜 먼저? (회귀)", mode="M1", engines=seats, caller=dict(track="TEST", window="회귀")))
 J0 = wait_done((r.get_json() or {}).get("job"))
 rid0 = (J0 or {}).get("id")

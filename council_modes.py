@@ -7569,7 +7569,7 @@ def view_payload(run_dir):
         if g:
             urls.setdefault(m.group(2).rstrip(".,"), _LEDGER_GRADE.get(g.group(1).replace(" ", ""), "PENDING") + "|" + m.group(1))
     ds = [s for s in hd["states"] if (s.get("kind") or issue_kind_of(s)) == "seat_dispute"]
-    return dict(run_id=meta.get("run_id") or os.path.basename(run_dir).rsplit("_", 1)[-1], folder=os.path.basename(run_dir),
+    out = dict(run_id=meta.get("run_id") or os.path.basename(run_dir).rsplit("_", 1)[-1], folder=os.path.basename(run_dir),
                 head=hs, head_md=head_md(hs), body_md=rel_links(_body_wo_title(hd["body"]).strip(), wl), question=_q_body(run_dir),
                 seats=seats, verify_md=(hd["verify"] or "").replace("# 검증대장\n\n", "", 1), disputes=ds, verify_rows=vrows,
                 dispute_counts=dispute_counts(hd["states"]), work=(wl or {}).get("files") or [], url_states=urls,
@@ -7577,6 +7577,25 @@ def view_payload(run_dir):
                 mode=meta.get("mode", ""), verdict=meta.get("verdict", ""), level=meta.get("level", ""),
                 timing=meta.get("timing") or {}, stages=meta.get("stages") or [],
                 **({"follow_of": (meta.get("r5o") or {}).get("follow_of")} if (meta.get("r5o") or {}).get("follow_of") else {}))   # 회차 5O — 이어 묻기 앞 run
+    import council_graph                       # 같은 폴더 · 표준 라이브러리만
+    out["graph"] = council_graph.graph_data(out)
+    out["ui"] = _view_ui(meta, council_graph.title_of(out["question"]))
+    return out
+
+
+def _view_ui(meta, title):
+    """화면 머리에 쓸 값(제목 · 종류 · 수준 · 시작 · 걸린 초). 판정 줄의 글을 화면이 다시 쪼개지 않게 따로 준다."""
+    t = {}
+    for k in ("started", "ended"):
+        try:
+            t[k] = datetime.datetime.strptime(meta.get(k) or "", "%Y%m%d_%H%M%S")
+        except ValueError:
+            pass
+    kd = meta.get("kind") or ""
+    return dict(title=title, kind=kd, kind_ko=(_ck().kind_def(kd).get("name") or kd).replace("합의부 ", "") if kd else "",
+                level_ko={"review": "빠름", "deep": "심화", "intensive": "심층"}.get(meta.get("level") or "", ""),
+                started=t["started"].strftime("%Y-%m-%d %H:%M") if "started" in t else "",
+                sec=(t["ended"] - t["started"]).total_seconds() if len(t) == 2 else None)
 
 
 def r5k_meta(job):

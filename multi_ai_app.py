@@ -149,6 +149,7 @@ import council_legal as CL          # noqa: E402  회차 5N — Legal 모의재�
 import council_scores as CS         # noqa: E402  회차 5O — 좌석 성적표 · 편성 가중 · 사용량 인지 편성 · 잡음 폭(값 칸 · 끄면 무관)
 import council_models as CMOD       # noqa: E402  회차 5P — 좌석 모델 목록 현행화 · 출처 한 곳(비서 model_latest.json → models.yaml → 내장 표)
 import council_media as CMED        # noqa: E402  회차 5Q — 미디어 도구 점검 · 작업 기기 배치 · 영상·PPT 출품 · 레시피 원장(도구형 kind 아니면 무관)
+import council_graph as CG        # noqa: E402  좌석끼리의 논의 → 그림 자료 · 지식그래프 노트
 import council_expert as CX         # noqa: E402  회차 5S — 전문가 팩(experts.yaml) · 꼴별 기계 점검 · 출처 등급(언어모델 0 · 끄면 무관)
 
 
@@ -4008,6 +4009,16 @@ def _finish(job):
         _log(f"[{job['id']}] answers final 5K 실패({type(e).__name__})")
     if rnote:
         _log(f"[{job['id']}] {rnote}")
+    try:                                    # 논의를 지식그래프 노트로 — 비공개 볼트에만. 실패해도 답에는 영향이 없다
+        rd = job.get("run_dir") or ""
+        if rd and os.path.isfile(os.path.join(rd, "meta.json")):
+            with open(os.path.join(rd, "meta.json"), encoding="utf-8") as fh:
+                mt = json.load(fh)
+            gnote = CG.save_run(vault_dir(), CM.view_payload(rd), mt, CM._truthy((CM.load_protocol().get("graph_notes") or {}).get("enabled", True)))
+            if gnote:
+                _log(f"[{job['id']}] {gnote}")
+    except Exception as e:
+        _log(f"[{job['id']}] 지식그래프 노트 실패({type(e).__name__}: {e})"[:300])
     with LOCK:
         job["mirror"] = mnote
         job["file"] = fname
@@ -4041,315 +4052,268 @@ PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI 합의부 · Multi-Model Council</title>
-<!-- 회차 5K — 외부 CDN·글꼴 0: 마크다운·거르개·코드 강조는 이 서버 /static/vendor(판·SHA 는 docs) · 글꼴은 설치된 것(맑은 고딕) -->
+<title>합의부</title>
+<!-- 외부 CDN·글꼴 0: 마크다운·거르개·코드 강조는 /static/vendor, 글꼴은 /static/fonts. 색·단추·입력 칸의 공통 모양은 council_render.css -->
 <link rel="stylesheet" href="/static/vendor/hljs-github.min.css">
 <link rel="stylesheet" href="/static/council_render.css">
+<link rel="stylesheet" href="/static/council_graph.css">
 <link rel="stylesheet" href="/static/design_tools.css">
 <script src="/static/vendor/marked.min.js"></script>
 <script src="/static/vendor/purify.min.js"></script>
 <script src="/static/vendor/highlight.min.js"></script>
+<script src="/static/council_graph.js"></script>
 <script src="/static/council_render.js"></script>
 <style>
-:root{
-  --paper:#f4f4ef; --panel:#ffffff; --ink:#1d2433; --sub:#5b6270;
-  --navy:#24406e; --navy-deep:#182c4e; --gold:#a9853c;
-  --line:#d9d7cf; --ok:#2e7d4f; --err:#a4433b; --run:#8a6d1f;
-  --mono:'SFMono-Regular',Consolas,'Nanum Gothic Coding',monospace;
-}
+:root{--navy:var(--acc);--navy-deep:var(--ink);--gold:var(--line);--err:var(--bad);--run:var(--warn)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--paper);color:var(--ink);
-  font:15px/1.65 Pretendard,-apple-system,'Malgun Gothic',sans-serif;}
-.wrap{max-width:1240px;margin:0 auto;padding:0 20px 80px}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--ui);word-break:keep-all;overflow-wrap:break-word;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
+button{cursor:pointer}
+a{color:var(--acc);text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+input[type=text],input[type=password],input[type=number],input:not([type]),select{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:0 12px;color:var(--ink);max-width:100%}
+input[type=checkbox]{width:19px;height:19px;accent-color:var(--acc);margin:0;flex:none}
+select:disabled{opacity:.55;cursor:not-allowed}
+.dim,.off{opacity:.5}
+.col{max-width:860px;margin:0 auto;padding:0 20px}
+.gear{min-height:44px;border:1px solid var(--line);background:var(--panel);border-radius:11px;padding:0 16px;font-weight:500;font-size:15px}
+.gear:hover{border-color:var(--sub)}
+.ico{min-height:36px;border:1px solid var(--line);background:var(--panel);border-radius:8px;font-size:14px;padding:0 11px;color:var(--dim);flex:none}
+.ico:hover{color:var(--ink);border-color:var(--sub)}
+.sumline{cursor:pointer;color:var(--dim);font-size:15px;min-height:44px;display:flex;align-items:center;gap:8px;list-style:none;width:fit-content;border:0;background:none;padding:0}
+.sumline::-webkit-details-marker{display:none}
+.sumline::after{content:"";width:7px;height:7px;border-right:1.6px solid;border-bottom:1.6px solid;transform:translateY(-2px) rotate(45deg)}
+details[open]>.sumline::after,.sumline.open::after{transform:translateY(2px) rotate(225deg)}
 
-header{border-bottom:1px solid var(--line);background:var(--panel)}
-.head-in{max-width:1240px;margin:0 auto;padding:20px 20px 16px;
-  display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px}
-h1{font:700 25px/1.2 'Noto Serif KR',serif;margin:0;color:var(--navy-deep);letter-spacing:.02em}
-h1 small{font:500 11px/1 Pretendard;letter-spacing:.28em;color:var(--sub);
-  display:block;margin-top:6px;text-transform:uppercase}
-#seatline{font-size:12.5px;color:var(--sub)}
-#seatline b{color:var(--ink);font-weight:600}
+/* 머리 */
+.top{display:flex;align-items:center;gap:4px;padding:10px 24px;border-bottom:1px solid var(--soft)}
+.top strong{font-size:18px;font-weight:700}
+#seatline{color:var(--sub);font-size:15px;margin:0 auto 0 14px}
+#seatline b{font-weight:600}
+#newq,#backrun{display:none}
+body.staged #newq,body.hasrun:not(.staged) #backrun{display:inline-flex}
 
-.ask{background:var(--panel);border:1px solid var(--line);border-radius:10px;
-  margin-top:26px;padding:20px 22px}
-textarea{width:100%;min-height:104px;resize:vertical;border:1px solid var(--line);
-  border-radius:8px;padding:12px 14px;font:15px/1.6 Pretendard;color:var(--ink);background:#fcfcfa}
-textarea:focus-visible{outline:2px solid var(--navy);outline-offset:1px}
-.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
-.chip{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);
-  border-radius:999px;padding:6px 13px;cursor:pointer;background:#fbfbf8;
-  font-size:13.5px;user-select:none}
-.chip input{display:none}
-.chip .dot{width:7px;height:7px;border-radius:50%;background:#c3c1b8}
-.chip.avail .dot{background:var(--ok)}
-.chip.on{border-color:var(--navy);background:#eef2f9;color:var(--navy-deep)}
-.chip .nt{color:var(--sub);font-size:11.5px}
-.spacer{flex:1}
-select,input[type=text]{border:1px solid var(--line);border-radius:8px;padding:7px 10px;
-  font:13.5px Pretendard;background:#fbfbf8;color:var(--ink)}
-label.vf{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;cursor:pointer}
-button.go{background:var(--navy);color:#fff;border:none;border-radius:8px;
-  padding:11px 26px;font:600 15px Pretendard;cursor:pointer}
-button.go:hover{background:var(--navy-deep)}
-button.go:disabled{background:#9aa5b8;cursor:wait}
-button.gear{border:1px solid var(--line);background:#fbfbf8;border-radius:8px;
-  padding:9px 13px;font-size:14px;cursor:pointer}
-button:focus-visible,.chip:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
-.hint{font-size:12px;color:var(--sub);margin-top:10px}
-
-#stage{display:none}
-#qstrip{margin-top:26px;font-size:13px;color:var(--sub)}
-#qstrip .q{font:600 15px/1.55 'Noto Serif KR',serif;color:var(--ink);margin-top:2px}
-
-.viewbar{display:flex;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap}
-/* 회차 5K — 읽기 보기(끝난 뒤 기본) · 「좌석 비교 보기」 토글(그리드·나란히·탭 그대로) */
-#readv{display:none;margin-top:14px}
-body.readmode #readv{display:block}
-body.readmode #results,body.readmode #wsout,body.readmode #verdict,body.readmode #internalbar,body.readmode #internal,
-body.readmode .viewbar .seg,body.readmode #tabstrip,body.readmode .viewbar .vlab{display:none!important}
-#rvtog{display:none}
-body.hasread #rvtog{display:inline-flex}
-#crprog:empty{display:none}
-#history{overflow-x:auto;max-width:100%}
-@media (max-width:600px){.pane{inset:0;border-radius:0}.pane-b{padding:10px 12px}}
-.vlab{font-size:12px;color:var(--sub);letter-spacing:.08em}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fbfbf8}
-.seg button{border:none;background:transparent;padding:7px 15px;font:13px Pretendard;
-  cursor:pointer;color:var(--sub);border-right:1px solid var(--line)}
-.seg button:last-child{border-right:none}
-.seg button.sel{background:var(--navy);color:#fff}
-#tabstrip{display:none;gap:6px;flex-wrap:wrap}
-#tabstrip button{border:1px solid var(--line);background:#fbfbf8;border-radius:8px 8px 0 0;
-  padding:7px 16px;font:13.5px Pretendard;cursor:pointer;display:inline-flex;gap:7px;align-items:center}
-#tabstrip button.sel{background:var(--panel);border-bottom-color:var(--panel);
-  color:var(--navy-deep);font-weight:700}
-#tabstrip .tdot{width:7px;height:7px;border-radius:50%;background:var(--run)}
-#tabstrip .tdot.done{background:var(--ok)} #tabstrip .tdot.error{background:var(--err)}
-
-#results{margin-top:12px}
-#results.mode-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
-#results.mode-split{display:grid;grid-template-columns:repeat(var(--ncols,4),minmax(0,1fr));gap:12px}
-#results.mode-tabs{display:block;margin-top:0}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;
-  display:flex;flex-direction:column;min-height:120px;min-width:0}
-.mode-grid .bd{max-height:460px}
-.mode-split .card{height:calc(100vh - 190px);min-height:420px}
-.mode-split .bd,.mode-tabs .bd{flex:1;max-height:none}
-.mode-tabs .card{display:none;border-top-left-radius:0}
-.mode-tabs .card.active{display:flex;height:calc(100vh - 230px);min-height:420px}
-@media(max-width:1000px){#results.mode-split{grid-template-columns:1fr 1fr}
-  .mode-split .card{height:60vh}}
-@media(max-width:640px){#results.mode-split{grid-template-columns:1fr}}
-.card-h{display:flex;align-items:center;gap:9px;padding:10px 14px;
-  border-bottom:1px solid var(--line);min-width:0}
-.card-h .nm{font:700 15px 'Noto Serif KR',serif;color:var(--navy-deep);cursor:pointer;
-  white-space:nowrap}
-.card-h .mdl{font:11px var(--mono);color:var(--sub);background:#f0efe9;
-  border-radius:4px;padding:2px 7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.card-h .mdl.fb{background:#f6e3df;color:var(--err)}
-.card-h .st{font:12px var(--mono);color:var(--sub);margin-left:auto;
-  display:flex;align-items:center;gap:6px;white-space:nowrap}
-.pulse{width:8px;height:8px;border-radius:50%;background:var(--run);
-  animation:pu 1.1s ease-in-out infinite}
-@keyframes pu{50%{opacity:.25}}
-@media (prefers-reduced-motion:reduce){.pulse{animation:none}}
-.st.done{color:var(--ok)} .st.error{color:var(--err)}
-.card .bd{padding:14px 18px;overflow:auto}
-.ico{border:1px solid var(--line);background:#fbfbf8;border-radius:6px;
-  font-size:11.5px;padding:2px 9px;cursor:pointer;color:var(--sub);flex:none}
-.ico:hover{color:var(--ink)}
-
-#verdict,#ireport,#ledger,#casecheck,#review,#wsout{display:none;margin-top:26px;background:var(--panel);
-  border:1px solid var(--line);border-top:6px double var(--navy);
-  border-radius:0 0 10px 10px;padding:20px 24px}
-#ireport,#ledger,#casecheck{border-top:3px solid var(--gold)}
-#review,#wsout{border-top:3px solid var(--line)}
-#wsout .eyebrow,#verdict .eyebrow,#ireport .eyebrow,#ledger .eyebrow,#casecheck .eyebrow,#review .eyebrow{font:600 11.5px Pretendard;letter-spacing:.24em;color:var(--gold);
-  text-transform:uppercase}
-#wsout h2,#verdict h2,#ireport h2,#ledger h2,#casecheck h2,#review h2{font:700 19px 'Noto Serif KR',serif;margin:6px 0 12px;color:var(--navy-deep)}
-#ireport h2,#ledger h2,#casecheck h2,#review h2,#wsout h2{font-size:16px}
-.filebar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
-.flist{font-size:12px;color:var(--sub)}
+/* 질문 */
+.ask{padding-top:min(7vh,60px)}
+.ask h1{font-size:30px;line-height:1.35;margin:0 0 20px;font-weight:700}
+body.staged .ask,body.staged #history,body.staged #foot{display:none}
+#kindset{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:0 0 14px}
+.kb{text-align:left;min-height:74px;border:1px solid var(--line);background:transparent;border-radius:12px;padding:11px 12px;line-height:1.4;font-size:16px;font-weight:650}
+.kb span{display:block;font-size:14px;font-weight:400;color:var(--sub)}
+.kb:hover{background:var(--side)}
+.kb.sel{background:var(--panel);border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc);color:var(--acc)}
+.kset{display:none;background:var(--side);border-radius:14px;padding:12px 18px;margin-bottom:14px;flex-wrap:wrap;gap:10px 18px;align-items:flex-end;font-size:15px}
+.kset label,.kset .f{display:grid;gap:4px;color:var(--dim);font-size:14.5px;max-width:100%}
+.kset label.w{flex:1 1 260px}.kset label.w input{width:100%}
+.kset .say{flex:1 0 100%;color:var(--sub);margin:0;font-size:15px}
+.kset .sub{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:flex-end;flex:1 0 100%}
+.ask.kind-decision #kdec,.ask.kind-engineers #keng,.ask.kind-design #kdsg,.ask.kind-legal #klegal{display:flex}
+.ask textarea{padding:20px 22px 8px;min-height:132px;font-size:17px;resize:vertical}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px 10px 12px}
+.row .go{margin-left:auto}
+.kseg{display:none;background:var(--panel2);border-radius:10px;padding:3px}
+.ask.kindmode .kseg{display:flex}
+.kseg button{min-height:44px;border:0;background:transparent;border-radius:8px;font-size:15px;font-weight:500;padding:0 14px;color:var(--dim);white-space:nowrap}
+.kseg button.sel{background:var(--on2);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgb(0 0 0/.12)}
+#kinfo{margin:10px 4px 0;color:var(--sub);font-size:15px;min-height:24px}
+.flist{font-size:15px;color:var(--sub);overflow-wrap:anywhere}
 .flist b{color:var(--ink);font-weight:600}
 .fnew{color:var(--ok);font-weight:600}
-#internalbar{display:none;margin-top:22px;align-items:center;gap:12px}
-#internalbar .ihint{font-size:12px;color:var(--sub)}
-#internal{display:none}
-#internal.open{display:block}
-#threadbar .tq{font-size:12px;color:var(--sub);margin:0 8px;max-width:520px;overflow:hidden;
-  text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:middle}
-#savedline{display:none;margin-top:14px;font-size:12.5px;color:var(--sub)}
-#savedline code{font:12px var(--mono);background:#eeede7;padding:2px 6px;border-radius:4px}
+.vf{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:15px;cursor:pointer}
+#threadlab{margin:4px}
+.tq{color:var(--sub);max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.k-adv{display:none}
+.ask.kindadv .k-adv{display:block}
+.advp{background:var(--side);border-radius:14px;padding:8px 20px;margin-bottom:10px}
+.advp>.ln{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:9px 0;border-top:1px solid var(--soft)}
+.advp>.ln:first-child{border:0}
+.advp .k{width:104px;color:var(--dim);font-size:15px}
+#chips{display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0}
+.chip{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 10px 0 0;cursor:pointer;font-size:15.5px;border-radius:8px}
+.chip input{pointer-events:none}
+.chip b{font-weight:600}
+.chip:not(.avail){opacity:.6}
+.chip .nt{color:var(--sub);font-size:14px}
+#vfnote{display:none;color:var(--warn);font-size:15px}
+#warnline{display:none;margin:14px 0 0;background:var(--warnbg);border-radius:12px;padding:12px 18px;font-size:15.5px}
 
-.md{font-size:14.2px;line-height:1.7;word-break:break-word}
-.md h1,.md h2,.md h3{font-family:'Noto Serif KR',serif;color:var(--navy-deep);
-  line-height:1.35;margin:14px 0 6px}
-.md h1{font-size:17px}.md h2{font-size:16px}.md h3{font-size:15px}
-.md p{margin:7px 0}
-.md table{border-collapse:collapse;margin:10px 0;width:100%;font-size:13.2px}
-.md th,.md td{border:1px solid var(--line);padding:5px 9px;text-align:left;vertical-align:top}
-.md th{background:#f0efe9}
-.md pre{background:#f3f2ec;border:1px solid var(--line);border-radius:6px;
-  padding:10px 12px;overflow:auto;font:12.5px var(--mono)}
-.md code{font:12.8px var(--mono);background:#f0efe9;padding:1px 4px;border-radius:3px}
-.md pre code{background:none;padding:0}
-.md blockquote{border-left:3px solid var(--gold);margin:8px 0;padding:2px 12px;color:var(--sub)}
-
-#history{margin-top:44px}
-#history h3{font:700 16px 'Noto Serif KR',serif;color:var(--navy-deep);
-  border-bottom:1px solid var(--line);padding-bottom:8px}
-table.hist{width:100%;border-collapse:collapse;font-size:13.2px}
-table.hist td{padding:7px 6px;border-bottom:1px solid var(--line)}
-table.hist td.n{font:12.5px var(--mono)}
-table.hist tr{cursor:pointer}
-#history .hnote{font:400 12px Pretendard,sans-serif;color:var(--sub);margin-left:8px}
-table.hist th{font:600 12px Pretendard,sans-serif;color:var(--sub);text-align:left;padding:6px;border-bottom:1px solid var(--line)}
-table.hist td.q{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.htag.warn{background:#f7e3c4;color:#7a4b00}.htag.auto{background:#dfe9f7;color:#1f3d6b}
-table.hist tr:hover td{background:#efeee8}
-table.hist td.r{text-align:right;color:var(--sub);white-space:nowrap}
-
-.overlay{display:none;position:fixed;inset:0;background:rgba(24,32,50,.45);z-index:9}
-.pane{position:absolute;inset:4% 6%;background:var(--panel);border-radius:10px;
-  display:flex;flex-direction:column;overflow:hidden}
-.pane-h{display:flex;align-items:center;gap:10px;padding:12px 18px;
-  border-bottom:1px solid var(--line);font:600 14px Pretendard}
-.pane-h .mdl{font:11px var(--mono);color:var(--sub);background:#f0efe9;
-  border-radius:4px;padding:2px 7px}
-.pane-h button{margin-left:auto;border:1px solid var(--line);
-  background:#fbfbf8;border-radius:6px;padding:4px 12px;cursor:pointer}
-.pane-b{padding:18px 26px;overflow:auto}
-
-#tuner{display:none;margin-top:14px;border-top:1px solid var(--line);padding-top:14px}
+/* 좌석별 모델과 사고 수준 */
+#tuner{display:none;border-top:1px solid var(--soft);padding:12px 0 6px}
 #tuner.open{display:block}
-.tune-head{font-size:12px;color:var(--sub);letter-spacing:.04em;margin-bottom:10px}
-.trow{display:grid;grid-template-columns:96px minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);
-  gap:8px;align-items:center;padding:5px 0}
-.trow .en{font:700 13.5px 'Noto Serif KR',serif;color:var(--navy-deep)}
-.trow input,.trow select{width:100%;font-size:13px;padding:6px 9px}
-.trow .why{grid-column:2/5;font-size:11.5px;color:var(--sub);padding:0 0 6px 2px}
-.trow.off{opacity:.45}
-.trow .xs{display:flex;gap:6px;min-width:0}
-.trow .xs select{flex:1;min-width:0}
-.trow.link{border-top:1px dashed var(--line);margin-top:6px;padding-top:12px}
-.tune-foot{display:flex;align-items:center;gap:12px;justify-content:flex-end;
-  margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
-#tunemsg{font-size:12px;color:var(--ok);margin-right:auto}
-@media(max-width:760px){.trow{grid-template-columns:80px 1fr;}
-  .trow .why{grid-column:1/3}}
-/* 회차 3 — 체크 연동 · 모델 드롭다운 · 종료 · 상태줄 */
-.trow .xs{flex-wrap:wrap}
-.trow .xs select{min-width:7.5em}
-.trow .mc{display:flex;gap:6px;min-width:0}
-.trow .mc select,.trow .mc input{flex:1;min-width:0}
-.trow.off select:disabled,select:disabled{cursor:not-allowed}
-.dim{opacity:.42;filter:grayscale(1)}
-.vfwrap{display:inline-flex;align-items:center;gap:8px;flex-wrap:nowrap}
-#vfnote{display:none;font-size:12px;color:var(--run);white-space:nowrap}
-button.quit{border:1px solid var(--line);background:#fbfbf8;border-radius:8px;padding:5px 13px;
-  font:600 12.5px Pretendard;color:var(--err);cursor:pointer;margin-left:12px}
-button.quit:hover{background:#f6e3df}
-.ocst{font-size:12.5px;align-self:center}
-.ocst.ok{color:var(--ok)} .ocst.no{color:var(--err)}
-details.adv{grid-column:2/5;font-size:12px;color:var(--sub);padding:2px 0 6px 2px}
-details.adv summary{cursor:pointer}
-details.adv .advrow{display:flex;gap:8px;align-items:center;margin-top:6px}
-details.adv input{flex:1;min-width:0}
-tr.miss td{background:#fbeceb}
-.stline{margin:3px 0} .stline b{color:var(--ink);font-weight:600}
-.stline .ok{color:var(--ok)} .stline .no{color:var(--err)}
-.htag{font:11px Pretendard;color:var(--run);border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:6px}
-/* 회차 5L — 종류 띠(Research · Decision · 준비 중 3 · 직접 설정) · 깊이 3단 · 「자세히」 접기 */
-.kindbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
-.kindbar .kb{border:1px solid var(--line);background:transparent;border-radius:6px;padding:6px 12px;font:13px Pretendard;cursor:pointer;color:inherit}
-.kindbar .kb.sel{background:var(--navy);color:#fff;border-color:var(--navy)}
-.kindbar .kb.soon{opacity:.45;cursor:help}
-.kseg{display:none;border:1px solid var(--line);border-radius:6px;overflow:hidden}
-.ask.kindmode .kseg{display:inline-flex}
-.kseg button{border:none;background:transparent;padding:6px 12px;font:13px Pretendard;cursor:pointer;color:inherit}
-.kseg button.sel{background:var(--navy);color:#fff}
-#kinfo{font-size:12px;color:var(--sub);width:100%}
-.ask.kindmode .k-adv{display:none}
-.ask.kindmode.kindadv .k-adv{display:revert}
-#kmore{display:none}
-.ask.kindmode #kmore{display:inline-block}
-#kdec{display:none;gap:6px;align-items:center;font-size:12px}
-.ask.kind-decision #kdec{display:inline-flex}
-#keng,#kdsg,#klegal{display:none;gap:6px;align-items:center;font-size:12px;flex-wrap:wrap}   /* 회차 5M · 5N(legal) */
-.ask.kind-engineers #keng,.ask.kind-design #kdsg,.ask.kind-legal #klegal{display:inline-flex}
-#klegal .kl-adv{display:none} .ask.kindadv #klegal .kl-adv{display:inline}   /* 회차 5N — 검토 방식·가명화는 「자세히」 안 */
-#lstage{font-size:12px;color:var(--navy);margin:4px 0}
-/* 회차 4A — 바로 답변 · 중지 · 미완 · Perplexity 되물음 */
-.st.partial{color:var(--run)} .st.stopped{color:var(--sub)}
-.card-h{flex-wrap:wrap;row-gap:4px}    /* 바로 답변 단추가 늘어 좁은 폭에서 머리줄이 넘치지 않게 */
-#tabstrip .tdot.partial{background:var(--gold)} #tabstrip .tdot.stopped{background:#9aa5b8}
-button.qa{color:var(--navy);border-color:var(--navy)}
-button.qa:disabled{opacity:.5;cursor:wait}
-button.stopb{border:1px solid var(--err);background:#fbfbf8;color:var(--err);border-radius:8px;padding:10px 16px;
-  font:600 14px Pretendard;cursor:pointer;display:none}
-button.stopb:hover{background:#f6e3df}
-button.proc{border:1px solid var(--navy);background:#fbfbf8;color:var(--navy);border-radius:8px;padding:10px 14px;
-  font:600 13.5px Pretendard;cursor:pointer;display:none}
-#warnline{display:none;margin-top:10px;font-size:12.5px;color:var(--run)}
-#contbar{display:none;margin-top:12px;align-items:center;gap:10px;font-size:12.5px;color:var(--sub)}
-.clar{margin-top:12px;border-top:1px dashed var(--line);padding-top:10px}
-.clar .cq{margin:8px 0}
-.clar .cqt{font-weight:600;font-size:13.5px;margin-bottom:5px}
-.clar .copts{display:flex;flex-wrap:wrap;gap:6px}
-.clar .copt{border:1px solid var(--line);background:#fbfbf8;border-radius:999px;padding:4px 11px;font:12.5px Pretendard;cursor:pointer}
-.clar .copt.sel{border-color:var(--navy);background:#eef2f9;color:var(--navy-deep);font-weight:600}
-.clar details{margin-top:8px;font-size:12px;color:var(--sub)}
-.clar pre{white-space:pre-wrap;max-height:220px;overflow:auto}
-.usage{font:11px var(--mono);color:var(--sub);margin-left:4px}
-footer{margin-top:60px;font-size:11.5px;color:var(--sub);
-  border-top:1px solid var(--line);padding-top:12px}
+.tune-head{font-size:15px;color:var(--sub);margin-bottom:8px}
+.trow{display:grid;grid-template-columns:104px minmax(0,1.5fr) minmax(0,1fr) minmax(0,1.2fr);gap:8px;align-items:center;padding:5px 0}
+.trow .en{font-weight:650}
+.trow input,.trow select{width:100%;font-size:15px}
+.trow .mc,.trow .xs{display:flex;gap:8px;min-width:0;flex-wrap:wrap}
+.trow .mc>*,.trow .xs>*{flex:1;min-width:7.5em}
+.trow .why{grid-column:2/5;font-size:14.5px;line-height:1.65;color:var(--dim)}
+.trow .why .sumline{font-size:14.5px;color:var(--sub);min-height:36px}
+.trow.link{border-top:1px solid var(--soft);margin-top:6px;padding-top:12px}
+.trow details.adv{grid-column:2/5}
+.trow .advrow{display:flex;gap:8px;align-items:center}
+.ocst{font-size:15px;align-self:center;grid-column:3/5}
+.ocst.ok{color:var(--ok)}.ocst.no{color:var(--err)}
+#catline,#mdline{font-size:14px!important;color:var(--sub)!important;line-height:1.6}
+.tune-foot{display:flex;flex-wrap:wrap;align-items:center;gap:12px;justify-content:flex-end;margin-top:10px}
+#tunemsg{color:var(--ok);margin-right:auto;font-size:15px}
+
+/* 지난 기록 */
+#history{padding-bottom:30px}
+#history h2{font-size:17px;font-weight:650;margin:38px 0 4px;display:flex;flex-wrap:wrap;align-items:center;gap:0 12px}
+#history h2 .tb{margin-left:auto;margin-right:-10px;font-weight:500}
+.hist{list-style:none;margin:0;padding:0}
+.hist li{border-top:1px solid var(--soft)}
+.hist li:first-child{border:0}
+.hist button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:13px 4px;line-height:1.5;border-radius:8px}
+.hist button:hover b{color:var(--acc)}
+.hist b{font-weight:550;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.hist .s{display:block;color:var(--sub);font-size:14.5px}
+.hist p{color:var(--sub);margin:12px 4px}
+.htag{display:inline-block;font-size:13.5px;line-height:1.5;color:var(--dim);background:var(--panel2);border-radius:6px;padding:0 7px;margin:2px 4px 0 0}
+.htag.warn{background:var(--warnbg);color:var(--warn)}
+
+/* 진행과 좌석 답 */
+#stage{display:none}
+body:not(.staged) #stage{display:none!important}
+#qstrip{padding-top:30px;color:var(--sub);font-size:15px}
+#qtext{font-size:23px;line-height:1.45;font-weight:700;color:var(--ink);margin-top:2px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+#crprog{background:transparent}
+.acts{display:flex;flex-wrap:wrap;gap:10px;padding:18px 0 10px;border-top:1px solid var(--soft)}
+#proceed,#stop{display:none}
+#stop{color:var(--err)}
+.viewbar{display:flex;align-items:center;gap:10px;padding-block:10px;flex-wrap:wrap}
+.viewbar .seg button{padding:0 16px}
+#tabstrip{display:none;gap:6px;flex-wrap:wrap}
+#tabstrip button{min-height:44px;border:0;border-bottom:2px solid transparent;background:transparent;padding:0 10px;display:inline-flex;gap:7px;align-items:center;color:var(--sub)}
+#tabstrip button.sel{border-color:var(--acc);color:var(--ink);font-weight:650}
+.tdot{width:7px;height:7px;border-radius:50%;background:var(--run)}
+.tdot.done{background:var(--ok)}.tdot.error{background:var(--err)}.tdot.partial{background:var(--warn)}.tdot.stopped{background:var(--sub)}
+#rvtog{display:none}
+body.hasread #rvtog,body.hasrun #rvtog{display:inline-flex}
+#readv{display:none}
+body.readmode #readv{display:block}
+body.readmode :is(#qstrip,#crprog,.acts,#lstage,#savedline),body:is(.readmode,.runmode) :is(#results,#verdict,#wsout,#internalbar,#internal,.viewbar .seg,#tabstrip){display:none!important}
+.wide{max-width:1240px;margin:0 auto;padding:0 20px}
+#results{margin-top:6px}
+#results.mode-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:16px}
+#results.mode-split{display:grid;grid-template-columns:repeat(var(--ncols,4),minmax(0,1fr));gap:12px}
+#results.mode-tabs{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;min-height:120px;min-width:0}
+.mode-grid .bd1{max-height:460px}
+.mode-split .card{height:calc(100vh - 190px);min-height:420px}
+.mode-split .bd1,.mode-tabs .bd1{flex:1;max-height:none}
+.mode-tabs .card{display:none}
+.mode-tabs .card.active{display:flex;height:calc(100vh - 230px);min-height:420px}
+@media(max-width:1000px){#results.mode-split{grid-template-columns:1fr 1fr}.mode-split .card{height:60vh}}
+@media(max-width:640px){#results.mode-split{grid-template-columns:1fr}}
+.card-h{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--soft);min-width:0;flex-wrap:wrap}
+.card-h .nm{font-weight:650;white-space:nowrap}
+.mdl{font-size:13.5px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.mdl.fb{color:var(--err)}
+.card-h .st{font-size:14px;color:var(--sub);margin-left:auto;display:flex;align-items:center;gap:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.st.done{color:var(--ok)}.st.error{color:var(--err)}.st.partial{color:var(--run)}.st.stopped{color:var(--sub)}
+.pulse{width:8px;height:8px;border-radius:50%;background:var(--run);animation:pu 1.1s ease-in-out infinite}
+@keyframes pu{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.pulse{animation:none}}
+.bd1{padding:4px 18px 14px;overflow:auto}
+button.qa{color:var(--acc);border-color:var(--acc)}
+#verdict,#ireport,#ledger,#casecheck,#review,#wsout{display:none;margin-top:16px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 24px}
+.sect{font-size:18px;font-weight:700;margin:0 0 8px;line-height:1.5}
+#internalbar{display:none;margin-top:18px;align-items:center;gap:12px;flex-wrap:wrap}
+.ihint,#savedline,#contbar{font-size:15px;color:var(--sub)}
+#internal{display:none}#internal.open{display:block}
+#savedline{display:none;margin:14px 0;overflow-wrap:anywhere}
+#savedline code{font:14px var(--mono)}
+#contbar{display:none;margin-top:12px;align-items:center;gap:12px;flex-wrap:wrap}
+#lstage{font-size:15.5px;color:var(--dim);margin:4px 0}
+.cards .cr-md{font-size:16px}
+.cr-md.cr-in table{border-collapse:collapse;width:100%;font:15px/1.6 var(--ui);margin:0 0 1em}
+.cr-md.cr-in :is(th,td){border-bottom:1px solid var(--soft);padding:8px 10px;text-align:left;vertical-align:top}
+.cr-md.cr-in pre{background:var(--panel2);border-radius:10px;padding:12px;overflow:auto}
+.cr-in{overflow-x:auto}
+tr.miss td{background:var(--sel)}
+.clar{margin-top:12px;border-top:1px solid var(--line);padding-top:10px;font-family:var(--ui);font-size:16px}
+.clar .cqt{font-weight:600;margin:12px 0 6px}
+.clar .copts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.clar .copt{border:1px solid var(--line);background:var(--panel);border-radius:10px;min-height:44px;padding:6px 14px;text-align:left}
+.clar .copt.sel{border-color:var(--acc);background:var(--sel);font-weight:600}
+.clar summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--sub);font-size:15px}
+.clar pre{white-space:pre-wrap;max-height:220px;overflow:auto;font-size:14px}
+
+/* 지난 기록 열기 */
+.overlay{display:none;position:fixed;inset:0;background:var(--bg);z-index:30}
+.pane{position:absolute;inset:0;display:flex;flex-direction:column}
+.pane-h{display:flex;align-items:center;gap:10px;padding:8px 24px;border-bottom:1px solid var(--soft);font-weight:600}
+.pane-h #vwname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.pane-h .gear{margin-left:auto}
+.pane-b{flex:1;overflow:auto;min-height:0}
+.pane-b.cr-md{padding:10px max(20px,calc(50% - 400px)) 60px}
+#foot{margin-top:10px;font-size:14px;color:var(--sub);border-top:1px solid var(--soft);padding:6px 0 50px}
+.stline{margin:4px 0;overflow-wrap:anywhere}.stline b{color:var(--dim);font-weight:600}
+.stline .ok{color:var(--ok)}.stline .no{color:var(--err)}
+@media (max-width:799px){
+ .top{padding:6px 8px 6px 20px}.top .tb{padding:0 10px}#seatline{margin-left:10px;font-size:14px}
+ .ask{padding-top:26px}.ask h1{font-size:25px}
+ #kindset{grid-template-columns:1fr 1fr}
+ .ask textarea{padding:16px 16px 8px}
+ .kseg{flex:1 0 100%}.kseg button{flex:1;padding:0 6px}
+ .advp{padding:8px 16px}.advp .k{width:100%}
+ .trow{grid-template-columns:1fr}.trow>*,.trow .why,.trow details.adv,.ocst{grid-column:1/-1!important}
+ .pane-h{padding:6px 12px 6px 20px}
+ #verdict,#ireport,#ledger,#casecheck,#review,#wsout{padding:16px}
+}
+@media print{.top,.viewbar,.pane-h,.ask,#history,#foot{display:none!important}.overlay,.pane,.pane-b{position:static;overflow:visible}}
 </style>
 </head>
 <body>
-<header><div class="head-in">
-  <h1>AI 합의부<small>Multi-Model Council</small></h1>
-  <div><span id="seatline">엔진 확인 중…</span>
-    <button class="quit" id="quit" title="앱(8787)과 이 앱이 띄운 Perplexity 서버(pwm api · 8080)를 끕니다">종료</button></div>
-</div></header>
+<header class="top"><strong>합의부</strong><span id="seatline">좌석 확인 중</span>
+  <button class="tb" id="newq" type="button">새 질문</button>
+  <button class="tb" id="backrun" type="button">보던 질문으로</button>
+  <span id="viewmenu"></span>
+  <button class="tb" id="quit" type="button" title="앱(8787)과 이 앱이 띄운 Perplexity 서버(pwm api · 8080)를 끕니다">종료</button></header>
 
-<div class="wrap">
-  <section class="ask">
+<main>
+  <section class="ask col">
+    <h1>무엇을 물어볼까요?</h1>
     <div class="kindbar" id="kindbar">
-      <b style="font-size:12px">종류</b>
-      <button class="kb" data-k="research" type="button" title="합의부 Research — 환각 없이 찾기(출처 달기 · 막힘 릴레이 · 미확인 구획)">Research</button>
-      <button class="kb" data-k="decision" type="button" title="합의부 Decision — 결정문(선택지 표 · 권고 · 반대 의견 · 사람 결정 필요 · 되돌리는 법 · 다수결 금지)">Decision</button>
-      <button class="kb" data-k="engineers" type="button" title="합의부 Engineers — 격리 사본에서 고치기·짓기 · 기계 검증 · 익명 코드 리뷰 → 최적안 패치(원 저장소 쓰기 0)">Engineers</button>
-      <button class="kb" data-k="design" type="button" title="합의부 Design — 시안 공모(출품 · 익명 전시 · 같은 크기 캡처 · 심사 · 결선) → 갤러리">Design</button>
-      <button class="kb" data-k="legal" type="button" title="합의부 Legal — 모의재판(양쪽 대리인 · 재판부 3인 · 서면 공방 · 검증대장 · 판결 · 항소심 · 반복 분포 — 실제 승소 가능성 아님) · 실제 사건은 가명화(기본 켬)">Legal</button>
-      <button class="kb sel" data-k="" type="button" title="지금 동작 그대로 — 모드·수준·좌석을 직접 고른다">직접 설정</button>
-      <span class="kseg" id="kdepth"><button data-d="review" type="button">빠름</button><button data-d="deep" type="button" class="sel">심화</button><button data-d="intensive" type="button">심층</button></span>
-      <span id="kdec">되돌림 <select id="kd-rev"><option>예</option><option selected>비용 큼</option><option>아니오</option></select>
-        범위 <select id="kd-scope"><option>파일 1</option><option selected>과제</option><option>여러 창</option><option>사람</option></select>
-        중요도 <select id="kd-stk"><option>낮음</option><option selected>보통</option><option>높음</option></select>
-        <button class="gear" id="kd-go" type="button" title="호출 판단표(언어모델 0) — 부르지 않음 · 선례 따름 · 빠른 2좌석 · 정식 소집">판단표</button></span>
-      <span id="keng">대상 <input id="k-target" size="34" placeholder="서버 경로(비우면 첨부 파일 · 빈 폴더)" title="고칠 저장소·폴더·파일 — 합의부는 사본만 고친다(원 저장소 쓰기 0)">
-        검증 명령 <input id="k-vcmd" size="26" placeholder="예) python -m pytest -q" title="대상 뿌리에서 돈다 · 비우면 분야 팩 기본">
-        <select id="k-pack" title="분야 팩"><option value="coding">코딩</option><option value="analysis">공학 분석</option><option value="media">영상</option></select></span>
-      <span id="kdsg">산출 꼴 <select id="k-form" aria-label="산출 꼴"><option value="">브리프대로</option><option value="svg">SVG(아이콘·로고)</option><option value="html">HTML(카드·화면 한 장)</option><option value="image">이미지(생성)</option><option value="video">영상</option><option value="pptx">발표 자료(PPTX)</option></select>
-        방식 <select id="k-dmode" title="기획만 = 영상 제안과 반론에서 종료. 생성 없음 · 원화 한 장 = agy 구독으로 새 그림과 독립 검수 · 팀 제작 = 좌석들이 기획·감독·컷 분담·검수를 나눠 맡아 이미지·영상 하나를 함께 만든다(이미지·영상만) · 공모 = 좌석마다 따로 출품해 겨룬다"><option value="">알아서</option><option value="prepro">영상 기획만</option><option value="keyart">agy 원화 한 장</option><option value="team">팀 제작</option><option value="contest">공모</option></select>
-        비율 <select id="k-asp" title="영상 기획, 원화와 팀 제작에서 쓴다"><option value="">알아서</option><option>1:1</option><option>9:16</option><option>16:9</option></select>
-        <span id="k-pre" hidden>총 <input id="k-total" aria-label="영상 전체 길이(초)" type="number" min="1" max="180" step="0.001" value="10" style="width:5em">초 <select id="k-planphase" aria-label="기획 단계"><option value="pitch">새 기획</option><option value="review">수정안 재심</option></select>
-        <span id="k-exclude" hidden>작성 좌석 제외 <input id="k-authors" aria-label="재심에서 제외할 좌석" placeholder="예: claude+codex" style="width:9em"></span>
-        <label>공개 조사어 <input id="k-topic" maxlength="120" placeholder="선택 · 공개 낱말만" title="입력 시 Perplexity에 공개 조사어만 따로 질의합니다. 비공개 정보는 입력하지 마세요." style="width:12em"></label>
-        · Gemini 촬영 설계 · Perplexity 반증 · 미디어 생성 없음</span>
-        <span id="k-art" hidden>공개 가능한 묘사만 · agy 구독으로 1장 요청 · Claude와 Codex가 확인 · 자동 채택 없음</span>
-        <span id="k-contest">출품 <select id="k-ent" title="좌석당 출품 수"><option>1</option><option selected>2</option><option>3</option></select> · 점수 = 심사 5항(25점)</span></span>
-      <span id="klegal">편성 <select id="k-lform" title="편성 꼴"><option value="civil">민사(원고 vs 피고)</option><option value="criminal">형사(검사 vs 변호인)</option><option value="admin">행정(원고 vs 행정청)</option></select>
-        우리 편 <select id="k-lside" title="부른 쪽 편 — 결론의 대응전략을 이 편 기준으로"><option value="양쪽">양쪽</option><option value="원고">원고·검사</option><option value="피고">피고·변호인</option></select>
-        반복 <select id="k-lrep" title="모의재판 반복 수(역할·좌석 회전)"><option>1</option><option>2</option><option selected>3</option><option>5</option></select>
-        심급 <select id="k-linst"><option value="appeal" selected>1심+항소심</option><option value="first">1심만</option></select>
-        <span class="kl-adv">검토 방식 <select id="k-lmode"><option value="trial">모의재판</option><option value="review">서면 검토(M3·M7·M9 그대로)</option></select>
-        가명화 <select id="k-lpz" title="실제 사건은 켬 그대로 — 외부 좌석에는 가명본만 · 복원표는 이 기기 로컬"><option value="1" selected>켬</option><option value="0">끔(지어낸 사안만)</option></select></span>
-        <span id="k-lest" style="color:var(--sub)"></span></span>
-      <button class="gear" id="kmore" type="button" title="좌석·모델·검토·제한시간">자세히 ▸</button>
-      <div id="kinfo"></div>
-    </div>
+      <div id="kindset" role="group" aria-label="종류">
+      <button class="kb" data-k="research" type="button" title="출처를 달아 찾고, 막힌 것은 다른 좌석이 이어 찾습니다. 못 찾은 것은 따로 적습니다.">Research<span>자료와 출처 찾기</span></button>
+      <button class="kb" data-k="decision" type="button" title="선택지 표, 권고, 반대 의견, 되돌리는 법을 담은 결정문을 씁니다. 다수결로 정하지 않습니다.">Decision<span>선택지 비교, 권고</span></button>
+      <button class="kb" data-k="engineers" type="button" title="사본에서 고치고 기계로 검증한 뒤 가장 나은 안을 패치로 냅니다. 원 저장소에는 쓰지 않습니다.">Engineers<span>코드 고치기, 검증</span></button>
+      <button class="kb" data-k="design" type="button" title="좌석이 시안을 내고, 이름을 가린 채 심사해 고릅니다.">Design<span>시안 공모, 심사</span></button>
+      <button class="kb" data-k="legal" type="button" title="양쪽 대리인과 재판부 3인이 서면 공방과 판결, 항소심까지 되풀이합니다. 결과의 분포는 실제 승소 가능성이 아닙니다.">Legal<span>모의재판, 대응전략</span></button>
+      <button class="kb sel" data-k="" type="button"><i style="font-style:normal">직접 설정</i><span>좌석과 단계 고르기</span></button>
+      </div>
+      <div class="kset" id="kdec">
+        <label>되돌릴 수 있나<select id="kd-rev"><option>예</option><option selected>비용 큼</option><option>아니오</option></select></label>
+        <label>미치는 범위<select id="kd-scope"><option>파일 1</option><option selected>과제</option><option>여러 창</option><option>사람</option></select></label>
+        <label>중요도<select id="kd-stk"><option>낮음</option><option selected>보통</option><option>높음</option></select></label>
+        <button class="gear" id="kd-go" type="button" title="언어모델을 부르지 않고 규칙표로 봅니다. 부르지 않음, 선례 따름, 빠른 2좌석, 정식 소집 가운데 하나가 나옵니다.">합의부를 부를 일인지 보기</button></div>
+      <div class="kset" id="keng">
+        <label class="w">고칠 대상<input id="k-target" placeholder="서버 경로. 비우면 첨부 파일이나 빈 폴더" title="합의부는 사본만 고칩니다. 원 저장소에는 쓰지 않습니다."></label>
+        <label class="w">검증 명령<input id="k-vcmd" placeholder="예: python -m pytest -q" title="대상의 맨 위 폴더에서 돕니다. 비우면 분야 기본값을 씁니다."></label>
+        <label>분야<select id="k-pack"><option value="coding">코딩</option><option value="analysis">공학 분석</option><option value="media">영상</option></select></label></div>
+      <div class="kset" id="kdsg">
+        <label>산출 꼴<select id="k-form"><option value="">브리프대로</option><option value="svg">SVG(아이콘·로고)</option><option value="html">HTML(카드·화면 한 장)</option><option value="image">이미지(생성)</option><option value="video">영상</option><option value="pptx">발표 자료(PPTX)</option></select></label>
+        <label>방식<select id="k-dmode" title="기획만 = 영상 제안과 반론에서 종료. 생성 없음 · 원화 한 장 = agy 구독으로 새 그림과 독립 검수 · 팀 제작 = 좌석들이 기획·감독·컷 분담·검수를 나눠 맡아 이미지·영상 하나를 함께 만든다(이미지·영상만) · 공모 = 좌석마다 따로 출품해 겨룬다"><option value="">알아서</option><option value="prepro">영상 기획만</option><option value="keyart">agy 원화 한 장</option><option value="team">팀 제작</option><option value="contest">공모</option></select></label>
+        <label>비율<select id="k-asp" title="영상 기획, 원화와 팀 제작에서 씁니다."><option value="">알아서</option><option>1:1</option><option>9:16</option><option>16:9</option></select></label>
+        <span id="k-contest" class="f">좌석마다 낼 시안<select id="k-ent" aria-label="좌석마다 낼 시안 수"><option>1</option><option selected>2</option><option>3</option></select></span>
+        <div id="k-pre" class="sub" hidden>
+          <label>전체 길이(초)<input id="k-total" type="number" min="1" max="180" step="0.001" value="10" style="width:7em"></label>
+          <label>기획 단계<select id="k-planphase"><option value="pitch">새 기획</option><option value="review">수정안 재심</option></select></label>
+          <span id="k-exclude" class="f" hidden>뺄 작성 좌석<input id="k-authors" aria-label="재심에서 제외할 좌석" placeholder="예: claude+codex" style="width:11em"></span>
+          <label class="w">공개 조사어<input id="k-topic" maxlength="120" placeholder="선택. 공개해도 되는 낱말만" title="적으면 Perplexity에 이 낱말만 따로 묻습니다. 비공개 정보는 적지 마세요."></label>
+          <p class="say">Gemini가 촬영을 설계하고 Perplexity가 반증합니다. 그림과 영상은 만들지 않습니다.</p></div>
+        <p id="k-art" class="say" hidden>공개해도 되는 묘사만 적어 주세요. agy 구독으로 1장을 그리고 Claude와 Codex가 확인합니다. 자동으로 채택하지 않습니다.</p></div>
+      <div class="kset" id="klegal">
+        <label>사건<select id="k-lform"><option value="civil">민사(원고 vs 피고)</option><option value="criminal">형사(검사 vs 변호인)</option><option value="admin">행정(원고 vs 행정청)</option></select></label>
+        <label>우리 편<select id="k-lside" title="대응전략을 이 편 기준으로 씁니다."><option value="양쪽">양쪽</option><option value="원고">원고·검사</option><option value="피고">피고·변호인</option></select></label>
+        <label>되풀이 횟수<select id="k-lrep" title="역할과 좌석을 돌려 가며 되풀이합니다."><option>1</option><option>2</option><option selected>3</option><option>5</option></select></label>
+        <label>심급<select id="k-linst"><option value="appeal" selected>1심+항소심</option><option value="first">1심만</option></select></label>
+        <label>검토 방식<select id="k-lmode"><option value="trial">모의재판</option><option value="review">서면 검토(M3·M7·M9 그대로)</option></select></label>
+        <label>가명화<select id="k-lpz" title="켜면 외부 좌석에는 가명본만 가고 복원표는 이 기기에만 남습니다."><option value="1" selected>켬</option><option value="0">끔(지어낸 사안만)</option></select></label>
+        <p class="say" id="k-lest"></p></div>
     <section id="design-tools" aria-label="Design 도구 준비" hidden>
       <div class="dt-top">
         <strong>도구 준비</strong>
@@ -4366,128 +4330,126 @@ footer{margin-top:60px;font-size:11.5px;color:var(--sub);
         <div id="dt-body"></div>
       </details>
     </section>
-    <textarea id="q" placeholder="질문을 입력하세요. 예) 선하증권의 물권적 효력에 관한 대법원 판례의 흐름을 정리해줘."></textarea>
-    <div class="controls">
-      <span id="chips" class="k-adv"></span>
-      <span class="spacer"></span>
-      <span class="vfwrap k-adv"><label class="vf" title="끄면 검증대장·최종보고서·재검토를 부르지 않습니다(답변 + 법제처 사건번호 조회만)"><input type="checkbox" id="verify" checked> 검증·종합보고서</label>
-      <span id="vfnote">검증·보고서를 생략합니다 — 답변과 사건번호 조회만</span></span>
-      <select id="reviewer" class="k-adv" title="종합보고서 재검토 — 선택한 엔진의 쿼터를 1회 사용">
-        <option value="">재검토 없음</option>
-        <option value="codex">재검토: ChatGPT</option>
-        <option value="gemini">재검토: Gemini</option>
-        <option value="pplx">재검토: Perplexity</option>
-      </select>
-      <select id="level" class="k-adv" title="검토 수준(회차 5F) — 검토 = 빠른 판단(검증대장·반박 없음 · 기계 대조 + 간결 종합) · 심화 검토 = 기본(지금 동작) · 심층 검토 = 중요·어려운 결정(다회 토의)">
+    <div class="comp">
+      <textarea id="q" aria-label="질문" placeholder="예: 선하증권의 물권적 효력에 관한 대법원 판례의 흐름을 정리해 줘"></textarea>
+      <div class="row">
+        <button class="tb" type="button" onclick="document.getElementById('fin').click()">파일 첨부</button>
+        <input type="file" id="fin" multiple hidden onchange="doUpload(this.files)">
+        <span class="kseg" id="kdepth" role="group" aria-label="깊이"><button data-d="review" type="button">빠름</button><button data-d="deep" type="button" class="sel">심화</button><button data-d="intensive" type="button">심층</button></span>
+        <span id="filelist" class="flist"></span>
+        <button class="go" id="go" type="button" title="Ctrl+Enter로도 보냅니다">보내기</button>
+      </div>
+    </div>
+    <label class="vf" id="threadlab" style="display:none">
+      <input type="checkbox" id="thread" checked> 앞 질문에 이어서 묻기
+      <span id="threadq" class="tq"></span>
+      <button class="ico" type="button" onclick="newTopic()" title="앞 질문의 맥락을 버립니다">새 주제로</button></label><span id="threadnone"></span>
+    <p id="kinfo" role="status"></p>
+    <button class="sumline" id="kmore" type="button" aria-expanded="false" aria-controls="advp">좌석과 모델 고르기</button>
+    </div>
+    <div class="k-adv"><div class="advp" id="advp">
+      <div class="ln"><span class="k">좌석</span><span id="chips"></span></div>
+      <div class="ln"><label class="k" for="level">검토 수준</label><select id="level" title="종류를 고르면 깊이 단추를 따릅니다.">
         <option value="">심화 검토(기본)</option>
         <option value="review">검토(빠른 판단)</option>
         <option value="intensive">심층 검토(다회 토의)</option>
-      </select>
-      <select id="timeout" class="k-adv" title="엔진별 제한시간 — ChatGPT 좌석이 15분을 넘긴 사례가 있어 기본 30분">
-        <option value="300">제한 5분</option>
-        <option value="600">제한 10분</option>
-        <option value="900">제한 15분</option>
-        <option value="1800" selected>제한 30분</option>
-      </select>
-      <button class="gear k-adv" id="gear" title="엔진별 모델·사고 수준">⚙ 모델 · 사고</button>
-      <button class="go" id="go">질의 개시</button>
-      <button class="proc" id="proceed" title="아직 답하는 엔진에 「바로 답변」을 적용하고(세션 재개 → 세션 기록 → 부분 텍스트) 검증대장·보고서로 넘어갑니다">지금까지 온 답으로 검증 진행</button>
-      <button class="stopb" id="stop" title="이 질의가 띄운 엔진 프로세스만 끕니다 — 그때까지의 부분 답변은 내부 기록에 저장">중지</button>
-    </div>
-    <div class="filebar">
-      <button class="gear" onclick="document.getElementById('fin').click()">📎 파일 첨부</button>
-      <input type="file" id="fin" multiple style="display:none" onchange="doUpload(this.files)">
-      <label class="vf"><input type="checkbox" id="wswrite"> 파일 생성 허용</label>
-      <span id="filelist" class="flist">첨부 없음</span>
-    </div>
-    <div id="tuner">
-      <div class="tune-head">이번 질문에 적용할 설정 — 엔진별로 다르게 지정할 수 있습니다</div>
-      <div id="tunerows"></div>
-      <div class="why" id="catline"></div>
-      <div class="tune-foot">
-        <span id="tunemsg"></span>
-        <button class="gear" onclick="saveAsDefault()">현재 값을 기본으로 저장</button>
+      </select></div>
+      <div class="ln"><label class="k" for="reviewer">재검토</label><select id="reviewer" title="종합 답변을 고른 좌석이 한 번 더 봅니다. 그 좌석의 사용량을 1회 씁니다.">
+        <option value="">없음</option>
+        <option value="codex">ChatGPT</option>
+        <option value="gemini">Gemini</option>
+        <option value="pplx">Perplexity</option>
+      </select></div>
+      <div class="ln"><label class="k" for="timeout">제한 시간</label><select id="timeout" title="ChatGPT가 15분을 넘긴 일이 있어 30분이 기본입니다.">
+        <option value="300">5분</option>
+        <option value="600">10분</option>
+        <option value="900">15분</option>
+        <option value="1800" selected>30분</option>
+      </select></div>
+      <div class="ln"><span class="k">그 밖</span>
+        <label class="vf" title="끄면 답변과 법제처 사건번호 조회만 합니다."><input type="checkbox" id="verify" checked>검증과 종합 보고서</label>
+        <label class="vf"><input type="checkbox" id="wswrite">파일 생성 허용</label>
+        <button class="gear" id="gear" type="button">좌석별 모델과 사고 수준</button>
+        <span id="vfnote">검증과 보고서를 건너뜁니다. 답변과 사건번호 조회만 합니다.</span></div>
+      <div id="tuner">
+        <div class="tune-head">이번 질문에 쓸 설정입니다. 좌석마다 다르게 정할 수 있습니다.</div>
+        <div id="tunerows"></div>
+        <div class="why" id="catline"></div>
+        <div class="tune-foot"><span id="tunemsg" role="status"></span>
+          <button class="gear" type="button" onclick="saveAsDefault()">지금 값을 기본으로 저장</button></div>
       </div>
-    </div>
-    <div class="hint" id="threadbar">
-      <label class="vf" id="threadlab" style="display:none">
-        <input type="checkbox" id="thread" checked> <b>이어서 질문</b> — 직전 질문의 맥락을 유지합니다
-        <span id="threadq" class="tq"></span>
-        <button class="ico" onclick="newTopic()" title="맥락을 버리고 새 주제로">새 주제</button>
-      </label>
-      <span id="threadnone">Ctrl+Enter로도 개시합니다. 사고 최대치는 응답에 수 분이 걸리고 ChatGPT 좌석은 15분을 넘긴 사례가 있어 제한시간 기본값을 30분으로 두었습니다.</span>
-    </div>
+    </div></div>
   </section>
 
   <div id="stage">
-    <div id="qstrip">심리 대상 질문<div class="q" id="qtext"></div></div>
-    <div id="warnline"></div>
-    <div class="viewbar">
-      <span class="vlab">보기</span>
-      <div class="seg">
-        <button data-v="grid">그리드</button>
-        <button data-v="split">나란히</button>
-        <button data-v="tabs">탭</button>
+    <div class="col">
+      <div id="qstrip">질문<div id="qtext"></div></div>
+      <div id="warnline"></div>
+      <div id="crprog"></div>
+      <div class="acts">
+        <button class="ghost" id="proceed" type="button" title="아직 답하는 좌석에 지금까지 조사한 것으로 답하게 하고 검증과 종합으로 넘어갑니다">지금까지 온 답으로 검증 진행</button>
+        <button class="ghost" id="stop" type="button" title="이 질문이 띄운 엔진만 끕니다. 그때까지의 답은 내부 기록에 남습니다">중지</button>
+      </div>
+    </div>
+    <div class="viewbar col">
+      <div class="seg" role="group" aria-label="좌석 답 배치">
+        <button type="button" data-v="grid">그리드</button>
+        <button type="button" data-v="split">나란히</button>
+        <button type="button" data-v="tabs">탭</button>
       </div>
       <div id="tabstrip"></div>
-      <button class="ico" id="rvtog" onclick="toggleRead()" title="읽기 보기 ↔ 좌석 비교 보기(그리드·나란히·탭)">좌석 비교 보기</button>
+      <button class="tb" id="rvtog" type="button" onclick="toggleRead()">좌석 비교 보기</button>
     </div>
-    <div id="crprog"></div>
     <div id="readv"></div>
+    <div class="wide cards">
     <div id="results" class="mode-grid"></div>
     <section id="wsout">
-      <div class="eyebrow">Files</div>
-      <h2>작업 폴더 파일</h2>
-      <div class="md" id="wsbody"></div>
+      <h2 class="sect">작업 폴더 파일</h2>
+      <div class="cr-md cr-in" id="wsbody"></div>
     </section>
     <section id="verdict">
-      <div class="eyebrow">Final Report</div>
-      <h2>최종보고서</h2>
-      <div class="md" id="rbody">대기 중…</div>
+      <h2 class="sect">종합 답변</h2>
+      <div class="cr-md cr-in" id="rbody">기다리는 중</div>
     </section>
     <div id="internalbar">
-      <button class="gear" id="intbtn" onclick="toggleInternal()">내부 자료 보기 ▾</button>
-      <span class="ihint" id="ihint">내부보고서 · 검증대장 · 법제처 대조표 · 재검토 의견 — 근거를 추적할 때만 펼치십시오</span>
+      <button class="gear" id="intbtn" type="button" onclick="toggleInternal()">내부 자료 보기</button>
+      <span class="ihint" id="ihint"></span>
     </div>
     <div id="internal">
     <section id="ireport">
-      <div class="eyebrow">Working Notes</div>
-      <h2>내부보고서 — 근거 대조 · 엔진 간 견해차</h2>
-      <div class="md" id="ibody">대기 중…</div>
+      <h2 class="sect">내부 보고서: 근거 대조와 좌석 간 견해차</h2>
+      <div class="cr-md cr-in" id="ibody">기다리는 중</div>
     </section>
     <section id="ledger">
-      <div class="eyebrow">Verification Ledger</div>
-      <h2>검증대장 — 원출처 대조 (Claude · 도구 사용)</h2>
-      <div class="md" id="vbody">대기 중…</div>
+      <h2 class="sect">검증대장: 원출처 대조</h2>
+      <div class="cr-md cr-in" id="vbody">기다리는 중</div>
     </section>
     <section id="casecheck">
-      <div class="eyebrow">Citation Audit</div>
-      <h2>판례 사건번호 자동검증 — 법제처 · korean-law MCP · 볼트 색인</h2>
-      <div class="md" id="cbody">대기 중…</div>
+      <h2 class="sect">판례 사건번호 확인: 법제처, korean-law MCP, 볼트 색인</h2>
+      <div class="cr-md cr-in" id="cbody">기다리는 중</div>
     </section>
     <section id="review">
-      <div class="eyebrow">Second Opinion</div>
-      <h2 id="rvtitle">재검토 의견</h2>
-      <div class="md" id="rvbody">대기 중…</div>
+      <h2 class="sect" id="rvtitle">재검토 의견</h2>
+      <div class="cr-md cr-in" id="rvbody">기다리는 중</div>
     </section>
     </div>
-    <div id="savedline">저장됨: <code id="savedfile"></code></div>
-    <div id="contbar"><button class="gear" id="contbtn" onclick="continueJob()">이어서 검증·보고서</button>
-      <span>중지한 질의입니다 — 그때까지 온 부분 답변으로 사건번호 조회·검증대장·보고서를 진행할 수 있습니다(미완 답변은 판단 비중을 낮춤).</span></div>
+    <div id="savedline">저장한 파일: <code id="savedfile"></code></div>
+    <div id="contbar"><button class="gear" id="contbtn" type="button" onclick="continueJob()">이어서 검증·보고서</button>
+      <span>중지한 질문입니다. 그때까지 온 답으로 사건번호 조회와 검증, 보고서를 이어서 할 수 있습니다.</span></div>
+    </div>
   </div>
 
-  <section id="history">
-    <h3>지난 기록 <span class="hnote">화면·API·명령줄·MCP 로 부른 모든 질의(색인 <code>runs/index.jsonl</code>) ·
-      <a href="#" onclick="loadFiles();return false">answers 파일 목록</a></span></h3>
-    <table class="hist"><thead id="histhead"></thead><tbody id="histbody"></tbody></table>
+  <section id="history" class="col">
+    <h2>지난 기록 <button class="tb" type="button" id="histsw" onclick="loadFiles()">저장된 파일로 보기</button></h2>
+    <ul class="hist" id="histbody"></ul>
   </section>
-  <footer id="foot"></footer>
-</div>
+  <div class="col"><details id="foot"><summary class="sumline">연결과 기동 상태</summary><div id="footin"></div></details></div>
+</main>
 
-<div id="viewer" class="overlay"><div class="pane">
+<div id="viewer" class="overlay" role="dialog" aria-modal="true" aria-labelledby="vwname"><div class="pane">
   <div class="pane-h"><span id="vwname"></span><span class="mdl" id="vwmdl"></span>
-    <button onclick="closeOv('viewer')">닫기</button></div>
-  <div class="pane-b md" id="vwbody"></div>
+    <button class="gear" type="button" id="vwclose" onclick="closeOv('viewer')">닫기</button></div>
+  <div class="pane-b" id="vwbody"></div>
 </div></div>
 
 <script>
@@ -4499,14 +4461,20 @@ let LAST=null;   // 직전 완료 작업 {id, question} — 이어서 질문의 
 let WS=null;     // 현재 작업 폴더 id
 // 회차 5K — 읽기 보기(끝난 뒤 기본 · 고른 보기는 브라우저에 기억)
 function readPref(){try{return localStorage.getItem('cr_view')||'read'}catch(e){return 'read'}}
-function applyRead(on){document.body.classList.toggle('readmode',on);const b=$('#rvtog');if(b)b.textContent=on?'좌석 비교 보기':'읽기 보기';}
-function toggleRead(){const on=!document.body.classList.contains('readmode');try{localStorage.setItem('cr_view',on?'read':'compare')}catch(e){}applyRead(on);}
+function rvLabel(){const c=document.body.classList;$('#rvtog').textContent=jobId?(c.contains('runmode')?'좌석 답 자세히 보기':'진행만 보기'):(c.contains('readmode')?'좌석 비교 보기':'결과로 돌아가기');}
+function applyRead(on){document.body.classList.remove('runmode');document.body.classList.toggle('readmode',on);rvLabel();}
+function toggleRead(){if(jobId){document.body.classList.toggle('runmode');rvLabel();return;}     // 도는 중에는 진행 ↔ 좌석 답
+  const on=!document.body.classList.contains('readmode');try{localStorage.setItem('cr_view',on?'read':'compare')}catch(e){}applyRead(on);}
+// 읽기 화면의 「이어서 묻기」. 지금 도는 질문이 없으면 이 화면에서 새 질문의 진행을 바로 보인다.
+function appFollow(rid,q,cb){fetch('/api/followup/'+encodeURIComponent(rid),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,caller:{via:'screen',window:'읽기 화면'}})})
+  .then(r=>r.json()).then(async d=>{if(!d.job||jobId)return cb(d);let j={};try{j=await (await fetch('/api/status/'+d.job)).json()}catch(e){}
+    cb(d);closeOv('viewer');startStage(d.job,Object.keys(j.results||{}).filter(k=>ENG[k]),q,true,{},'');window.scrollTo(0,0);},()=>cb({error:'통신 실패'}));}
 function crLabels(){const o={};for(const[k,v]of Object.entries(ENG||{}))o[k]=(v&&v.label)||k;return o;}
 async function showRead(id){
   if(!window.CR)return;
   const el=$('#readv');
-  const v=await CR.load(el,id,{onResynth:(rid,btn)=>{fetch('/api/resynth/'+rid,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
-      .then(r=>r.json()).then(d=>{if(d.job){btn.textContent='다시 종합 중 — 새 run '+d.job;loadHistory();}else btn.textContent='실패: '+(d.error||'');});}});
+  const v=await CR.load(el,id,{menu:false,onFollow:appFollow,onResynth:(rid,btn)=>{fetch('/api/resynth/'+rid,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+      .then(r=>r.json()).then(d=>{if(d.job){btn.textContent='다시 종합하고 있습니다. 끝나면 지난 기록에 나옵니다.';loadHistory();}else btn.textContent='다시 종합하지 못했습니다: '+(d.error||'');});}});
   if(!v){document.body.classList.remove('hasread');applyRead(false);return;}
   document.body.classList.add('hasread');applyRead(readPref()==='read');
 }
@@ -4528,12 +4496,12 @@ async function doUpload(files){
 }
 function renderFiles(files){
   const el=$('#filelist');
-  if(!files||!files.length){el.textContent='첨부 없음';return}
+  if(!files||!files.length){el.textContent='';return}
   el.innerHTML='첨부 <b>'+files.length+'</b>건: '+
     files.map(f=>esc(f.name)).join(', ')+
     ' &nbsp;<button class="ico" onclick="clearWs()">비우기</button>';
 }
-function clearWs(){WS=null;$('#filelist').textContent='첨부 없음';$('#wswrite').checked=false;}
+function clearWs(){WS=null;$('#filelist').textContent='';$('#wswrite').checked=false;}
 function wsTable(files,ws){
   const made=files.filter(f=>f.created),kept=files.filter(f=>!f.created);
   let h='';
@@ -4569,18 +4537,19 @@ async function init(){
   for(const[k,e]of Object.entries(ENG)){
     const lab=document.createElement('label');
     lab.className='chip'+(e.available?' avail on':'');lab.tabIndex=0;
-    lab.innerHTML=`<input type="checkbox" value="${k}" ${e.available?'checked':''}>
-      <span class="dot"></span><b>${e.label}</b><span class="nt">${e.note}<span class="usage" id="cu-${k}"></span></span>`;
+    lab.innerHTML=`<input type="checkbox" value="${k}" tabindex="-1" ${e.available?'checked':''}>
+      <b>${e.label}</b><span class="nt">${e.note}<span class="usage" id="cu-${k}"></span></span>`;
     lab.title=e.available?'사용 가능':'미설치 또는 미설정';
     lab.onclick=ev=>{ev.preventDefault();const c=lab.querySelector('input');
       c.checked=!c.checked;lab.classList.toggle('on',c.checked);markTuner();};
+    lab.onkeydown=ev=>{if(ev.key===' '||ev.key==='Enter'){ev.preventDefault();lab.click();}};
     box.appendChild(lab);if(e.available)avail++;
   }
-  $('#seatline').innerHTML=`재석 <b>${avail}</b> / ${Object.keys(ENG).length} 엔진`;
+  $('#seatline').innerHTML=avail===Object.keys(ENG).length?`좌석 ${avail}개 모두 쓸 수 있음`:`좌석 ${Object.keys(ENG).length}개 중 <b>${avail}개</b> 쓸 수 있음`;
   chipUsage();
   if(ENG.pplx&&ENG.pplx.available)loadPplxQuota();
   renderFoot(d);
-  document.querySelectorAll('.seg button').forEach(b=>{
+  document.querySelectorAll('.viewbar .seg button').forEach(b=>{
     b.classList.toggle('sel',b.dataset.v===VIEW);
     b.onclick=()=>setView(b.dataset.v);});
   loadConfigForm();loadHistory();
@@ -4600,13 +4569,13 @@ function renderFoot(d){
   h+='<div class="stline"><b>자원 연동</b> — 각 자원이 쓰이는 단계 (① 답변 · ② 법제처 사건번호 조회 · ③ 검증대장 · ④ 보고서 · ⑤ 재검토)</div>';
   for(const x of R)h+=`<div class="stline">· <span class="${x.ok===false?'no':'ok'}">${x.ok===false?'✗':(x.ok?'✓':'–')}</span> <b>${esc(x.name)}</b> — ${esc(x.use)}</div>`;
   h+=`<div class="stline">저장 위치: ${esc(d.save_dir||'')}</div>`;
-  $('#foot').innerHTML=h;
+  $('#footin').innerHTML=h;
 }
 function selected(){return [...document.querySelectorAll('#chips input:checked')].map(i=>i.value)}
 
 function setView(v){
   VIEW=v;try{localStorage.setItem('maiview',v)}catch(e){}
-  document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('sel',b.dataset.v===v));
+  document.querySelectorAll('.viewbar .seg button').forEach(b=>b.classList.toggle('sel',b.dataset.v===v));
   const res=$('#results');
   res.className='mode-'+v;
   res.style.setProperty('--ncols',curEngines.length||4);
@@ -4624,7 +4593,7 @@ async function go(){
   const q=$('#q').value.trim();const eng=selected();
   if(!q){$('#q').focus();return}
   if(!eng.length){alert('엔진을 하나 이상 선택하세요.');return}
-  $('#go').disabled=true;$('#go').textContent='심리 중…';
+  $('#go').disabled=true;$('#go').textContent='답하는 중';
   const body0={question:q,engines:eng,settings:collectTuner(),
       parent:(LAST&&$('#thread').checked)?LAST.id:'',
       ws:WS||'', ws_write:$('#wswrite').checked,
@@ -4654,13 +4623,13 @@ async function go(){
       instance:$('#k-linst').value,track:$('#k-lmode').value,pseudo:$('#k-lpz').value==='1'};
     if(!body0.legal.pseudo)body0.legal.pseudo_off_reason='화면 — 사용자가 끔(지어낸 사안)';
     const e=legalEstN();if(body0.legal.legal_mode==='trial'&&e.calls>=30&&!confirm(legalEstLine()+'\n무거운 설정입니다 — 무인으로 돌립니다(창을 닫아도 서버에서 끝까지 돈다 · 지난 기록에서 결과). 계속할까요?')){
-      $('#go').disabled=false;$('#go').textContent='질의 개시';return}}
+      $('#go').disabled=false;$('#go').textContent='보내기';return}}
   const r=await fetch('/api/ask',{method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body0)});
   const d=await r.json();
   if(d.design_tools&&KIND==='design')window.designTools?.submitted(d.design_tools);
-  if(d.error){alert(d.error);$('#go').disabled=false;$('#go').textContent='질의 개시';return}
+  if(d.error){alert(d.error);$('#go').disabled=false;$('#go').textContent='보내기';return}
   // 심층 조사 + 제한 30분 미만이면 경고 한 줄(차단은 하지 않음) — 회차 4A
   const tsec=+$('#timeout').value,cm=($('#t-codex-mode')||{}).value||'fast';
   let warn=(eng.includes('codex')&&cm==='deep'&&tsec<1800)
@@ -4678,10 +4647,10 @@ async function go(){
 function startStage(id,eng,q,v,settings,warn){
   if(timer)clearInterval(timer);
   jobId=id;SHOWN=id;jobStart=Date.now();curEngines=eng;BADGE=settings||{};
-  document.body.classList.remove('readmode','hasread');$('#readv').innerHTML='';$('#crprog').innerHTML='';   // 회차 5K — 진행 중엔 좌석 카드
-  $('#go').disabled=true;$('#go').textContent='심리 중…';
-  $('#stop').style.display='inline-block';$('#stop').disabled=false;$('#stop').textContent='중지';
-  $('#proceed').style.display=eng.length>0?'inline-block':'none';$('#proceed').disabled=false;
+  document.body.classList.remove('readmode','hasread');document.body.classList.add('staged','hasrun','runmode');rvLabel();$('#readv').innerHTML='';$('#crprog').innerHTML='';$('#lstage')?.remove();$('#lrestore')?.remove();   // 회차 5K — 진행 중엔 좌석 카드
+  $('#go').disabled=true;$('#go').textContent='답하는 중';
+  $('#stop').style.display='inline-flex';$('#stop').disabled=false;$('#stop').textContent='중지';
+  $('#proceed').style.display=eng.length>0?'inline-flex':'none';$('#proceed').disabled=false;
   $('#contbar').style.display='none';
   $('#warnline').style.display=warn?'block':'none';$('#warnline').textContent=warn||'';
   $('#stage').style.display='block';
@@ -4714,7 +4683,7 @@ function startStage(id,eng,q,v,settings,warn){
           <button class="ico" onclick="copyOut('${k}')" title="원문 복사">복사</button>
           <span class="st" id="st-${k}"><span class="pulse"></span><span id="tk-${k}">0초</span></span>
         </div>
-        <div class="bd md" id="bd-${k}">답변 대기 중…</div></div>`);
+        <div class="bd1 cr-md cr-in" id="bd-${k}">답변 대기 중…</div></div>`);
     ts.insertAdjacentHTML('beforeend',
      `<button data-k="${k}" onclick="activateTab('${k}')">
         <span class="tdot" id="td-${k}"></span>${ENG[k].label}</button>`);
@@ -4738,7 +4707,7 @@ async function poll(){
   const r=await fetch('/api/status/'+jobId);if(!r.ok)return;
   const j=await r.json();
   const live=j.live||{};
-  if(window.CR)CR.progress($('#crprog'),j,crLabels());      // 회차 5K — 진행 띠(좌석 답 → 검증대장 → 반박·토의 → 종합)
+  if(window.CR)CR.progress($('#crprog'),j,crLabels(),{live:live,quick:quickAnswer,clarify:k=>{document.body.classList.remove('runmode','readmode');rvLabel();$('#clar-'+k)?.scrollIntoView({block:'center'});}});      // 회차 5K — 진행 띠(좌석 답 → 검증대장 → 반박·토의 → 종합)
   if(j.legal_stage){let ls=$('#lstage');if(!ls){const cp=$('#crprog');if(cp){cp.insertAdjacentHTML('afterend','<div id="lstage"></div>');ls=$('#lstage');}}
     if(ls)ls.textContent='모의재판 — '+j.legal_stage;}                                                  // 회차 5N — 진행 띠(단계 · 반복)
   if(j.kind_used==='legal'&&j.done&&!$('#lrestore')){const cp=$('#crprog');if(cp)cp.insertAdjacentHTML('afterend',
@@ -4772,8 +4741,8 @@ async function poll(){
     }
   }
   const anyRun=Object.values(j.results).some(v=>v.status==='running');
-  $('#proceed').style.display=(anyRun&&!j.cancel&&!j.proceed)?'inline-block':'none';
-  if(j.proceed&&anyRun){$('#proceed').style.display='inline-block';$('#proceed').disabled=true;$('#proceed').textContent='미완 답변 회수 중…';}
+  $('#proceed').style.display=(anyRun&&!j.cancel&&!j.proceed)?'inline-flex':'none';
+  if(j.proceed&&anyRun){$('#proceed').style.display='inline-flex';$('#proceed').disabled=true;$('#proceed').textContent='미완 답변 회수 중…';}
   if(j.verify&&j.verify_status!=='idle'){
     if(j.verify_status==='running')$('#vbody').textContent='Claude가 원출처를 도구로 대조하는 중… (수 분 소요)';
     else $('#vbody').innerHTML=md(j.verify_output);
@@ -4801,8 +4770,8 @@ async function poll(){
     else $('#cbody').innerHTML=caseTable(j.case_table||[]);
   }
   if(j.done){
-    clearInterval(timer);jobId=null;
-    $('#go').disabled=false;$('#go').textContent='질의 개시';
+    clearInterval(timer);jobId=null;if(j.stopped||j.noanswer)document.body.classList.remove('runmode');rvLabel();
+    $('#go').disabled=false;$('#go').textContent='보내기';
     $('#stop').style.display='none';$('#proceed').style.display='none';
     if(j.noanswer){$('#rbody').textContent='답변 없음 — 검증 생략: 모든 엔진이 실패했거나 본문이 0자라 검증대장·보고서를 부르지 않았습니다(호출 0회).';
       $('#vbody').textContent='검증 생략 — 답변 없음';}
@@ -4846,7 +4815,7 @@ async function continueJob(){
   const d=await (await fetch('/api/continue/'+SHOWN,{method:'POST'})).json();
   if(!d.ok){alert(d.message||'진행할 수 없습니다');return}
   jobId=SHOWN;$('#contbar').style.display='none';
-  $('#go').disabled=true;$('#go').textContent='심리 중…';$('#stop').style.display='inline-block';
+  $('#go').disabled=true;$('#go').textContent='답하는 중';$('#stop').style.display='inline-flex';
   $('#stop').disabled=false;$('#stop').textContent='중지';
   $('#verdict').style.display='block';$('#verdict').classList.remove('dim');$('#rbody').textContent='검증대장 완성 후 작성합니다…';
   $('#ledger').style.display='block';$('#ledger').classList.remove('dim');$('#vbody').textContent='부분 답변으로 원출처 대조를 시작합니다…';
@@ -4889,7 +4858,7 @@ function newTopic(){
 }
 function toggleInternal(){
   const o=$('#internal').classList.toggle('open');
-  $('#intbtn').textContent=o?'내부 자료 닫기 ▴':'내부 자료 보기 ▾';
+  $('#intbtn').textContent=o?'내부 자료 닫기':'내부 자료 보기';
 }
 
 function copyOut(k){navigator.clipboard.writeText($('#bd-'+k).dataset.raw||'')}
@@ -4918,14 +4887,14 @@ function caseTable(rows){
 function expandCard(k){
   $('#vwname').textContent=ENG[k].label;
   $('#vwmdl').textContent=BADGE[k]||'';
-  $('#vwbody').innerHTML=md($('#bd-'+k).dataset.raw||'아직 답변이 도착하지 않았습니다.');
-  $('#viewer').style.display='block';
+  plainView().innerHTML=md($('#bd-'+k).dataset.raw||'아직 답변이 도착하지 않았습니다.');
+  openOv();
 }
-function closeOv(id){$('#'+id).style.display='none'}
+function closeOv(id){$('#'+id).style.display='none';document.body.style.overflow='';if(BACK&&BACK.isConnected)BACK.focus();BACK=null;}
 document.querySelectorAll('.overlay').forEach(o=>{
-  o.onclick=e=>{if(e.target===o)o.style.display='none'}});
+  o.onclick=e=>{if(e.target===o)closeOv(o.id)}});
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape')document.querySelectorAll('.overlay').forEach(o=>o.style.display='none')});
+  if(e.key==='Escape'&&$('#viewer').style.display==='block')closeOv('viewer')});
 
 // 별칭·기본값 → 실제 모델 (회차 2 실측 2026-09-29 — HANDOFF §4-2). ⚙ 모델 목록 표시에만 쓴다 — 갱신은 여기 한 곳.
 // 키 '' = 모델 칸을 비웠을 때(각 CLI 기본값).
@@ -5021,7 +4990,7 @@ function buildTuner(cfg){
              style="display:${inList?'none':''}"></span>
          <select id="t-${k}-${s.ef.field}" title="${s.ef.label}">${sel(s.ef.opts,c[s.ef.field])}</select>
          <span class="xs">${extras}</span></div>
-       <div class="trow"><div class="why">${s.why}</div></div>`);
+       <div class="trow"><details class="why"><summary class="sumline">설명</summary>${s.why}</details></div>`);
     $('#t-'+k+'-msel').value=inList?cur:CUSTOM;
   }
   const cl=cfg.claude||{},rp=cfg.report||{},qk=cfg.quick||{};
@@ -5037,7 +5006,7 @@ function buildTuner(cfg){
            ${sel([['on','내부보고서 작성'],['','최종보고서만 (더 빠름)']], rp.internal===''?'':'on')}
          </select></span>
        <span></span><span></span></div>
-     <div class="trow" id="tr-report-why"><div class="why">보고서 단계는 이미 검증된 사실을 정리하는 작업이라 도구 없이 돌아갑니다. 느리면 <b>사고 low·medium</b>으로 낮추거나 <b>최종보고서만</b>으로 두십시오. 검증대장 단계는 이 설정과 무관하게 Claude 도구를 그대로 씁니다. <b>「검증·종합보고서」 체크를 끄면</b> 이 줄은 쓰이지 않습니다(회색).</div></div>
+     <div class="trow" id="tr-report-why"><details class="why"><summary class="sumline">설명</summary>보고서 단계는 이미 검증된 사실을 정리하는 작업이라 도구 없이 돌아갑니다. 느리면 <b>사고 low·medium</b>으로 낮추거나 <b>최종보고서만</b>으로 두십시오. 검증대장 단계는 이 설정과 무관하게 Claude 도구를 그대로 씁니다. <b>「검증·종합보고서」 체크를 끄면</b> 이 줄은 쓰이지 않습니다(회색).</details></div>
      <div class="trow link" id="tr-quick"><span class="en">진행</span>
        <span class="xs">
          <select id="t-quick-soft" title="소프트 기한 — 이 시점에 그 엔진에 「바로 답변」을 적용">
@@ -5046,17 +5015,17 @@ function buildTuner(cfg){
          <select id="t-quick-after" title="다른 엔진이 모두 끝난 뒤 N분이 지나면 남은 엔진에 「바로 답변」">
            ${sel([['10','다른 엔진 끝난 뒤 10분 → 자동 바로 답변 (기본)'],['5','5분 뒤 자동'],['20','20분 뒤 자동'],['0','자동 처리 끔']],qk.after||'10')}
          </select></span><span></span><span></span></div>
-     <div class="trow"><div class="why"><b>「바로 답변」</b> — 오래 걸리는 엔진을 앱·웹의 「바로 답변」처럼 멈추고 그때까지의 조사로 답을 받습니다: ⓐ 같은 세션에 「지금까지 조사한 내용으로 즉시 최종 답을 써라. 추가 검색 금지」(ChatGPT·Claude · 최대 2분) → ⓑ Codex 세션 기록(최종 답·조사원 보고서) → ⓒ 그때까지 받은 부분 텍스트. 결과에는 「[미완 · 바로 답변]」 또는 「[미완 · 시간초과 시점까지]」 표지가 붙고, 검증대장·보고서는 미완 답변의 판단 비중을 낮춥니다. 카드마다 「바로 답변」 단추가 있고, 소프트 기한·자동 처리는 이 줄에서 정합니다.</div></div>
+     <div class="trow"><details class="why"><summary class="sumline">설명</summary><b>「바로 답변」</b> — 오래 걸리는 엔진을 앱·웹의 「바로 답변」처럼 멈추고 그때까지의 조사로 답을 받습니다: ⓐ 같은 세션에 「지금까지 조사한 내용으로 즉시 최종 답을 써라. 추가 검색 금지」(ChatGPT·Claude · 최대 2분) → ⓑ Codex 세션 기록(최종 답·조사원 보고서) → ⓒ 그때까지 받은 부분 텍스트. 결과에는 「[미완 · 바로 답변]」 또는 「[미완 · 시간초과 시점까지]」 표지가 붙고, 검증대장·보고서는 미완 답변의 판단 비중을 낮춥니다. 카드마다 「바로 답변」 단추가 있고, 소프트 기한·자동 처리는 이 줄에서 정합니다.</details></div>
      <div class="trow link"><span class="en">연동</span>
        <span><input type="text" id="t-claude-mcpdir" value="${attr(cl.mcpdir||'')}"
           placeholder="Claude MCP 폴더 (.mcp.json이 있는 폴더)"></span>
        <span class="ocst" id="ocst">법제처 OC 확인 중…</span><span></span>
-       <details class="adv"><summary>고급 설정 — 법제처 OC 수동 덮어쓰기</summary>
+       <details class="adv"><summary class="sumline">법제처 OC 직접 넣기</summary>
          <div class="advrow"><input type="password" id="t-verify-law_oc" autocomplete="off"
              placeholder="새 OC 값 — 비워 두면 지금 쓰는 값을 그대로 씁니다">
            <button class="ico" onclick="clearOc()" title="수동 덮어쓰기를 지우고 볼트 .env 로 돌아갑니다">덮어쓰기 지우기</button></div>
        </details></div>
-     <div class="trow"><div class="why">판례 사건번호 조회(검증 체크와 무관하게 실행)는 <b>볼트 .env 의 LAW_OC</b> 로 법제처 Open API 를 부릅니다 — 값은 화면에 보이지 않습니다. 다른 OC 를 잠깐 쓰려면 고급 설정에 넣으십시오(이번 질문에 적용, 「현재 값을 기본으로 저장」을 누르면 저장).</div></div>`);
+     <div class="trow"><details class="why"><summary class="sumline">설명</summary>판례 사건번호 조회(검증 체크와 무관하게 실행)는 <b>볼트 .env 의 LAW_OC</b> 로 법제처 Open API 를 부릅니다 — 값은 화면에 보이지 않습니다. 다른 OC 를 잠깐 쓰려면 고급 설정에 넣으십시오(이번 질문에 적용, 「현재 값을 기본으로 저장」을 누르면 저장).</details></div>`);
   // 저장값을 확실히 반영 (selected 속성만으로는 어긋나는 경우가 있음)
   for(const[k,s]of Object.entries(SPEC)){
     const c=cfg[k]||{};
@@ -5186,12 +5155,13 @@ function kindSet(k){
   KIND=k;const a=$('.ask');a.classList.toggle('kindmode',!!k);a.classList.toggle('kind-decision',k==='decision');
   a.classList.toggle('kind-engineers',k==='engineers');a.classList.toggle('kind-design',k==='design');   // 회차 5M
   a.classList.toggle('kind-legal',k==='legal');if(k==='legal')legalEst();                                 // 회차 5N
-  document.querySelectorAll('#kindbar .kb').forEach(b=>b.classList.toggle('sel',b.dataset.k===k));
+  document.querySelectorAll('#kindbar .kb').forEach(b=>{b.classList.toggle('sel',b.dataset.k===k);b.setAttribute('aria-pressed',b.dataset.k===k);});
+  $('#level').disabled=!!k;
   window.designTools?.select(k==='design');
   kindInfo();
 }
 async function kindInfo(){
-  const el=$('#kinfo');if(!KIND){el.textContent='';return}
+  const el=$('#kinfo');if(!KIND){el.textContent='고른 좌석이 답하고 서로 검증한 뒤 종합합니다. 좌석과 단계는 아래에서 바꿀 수 있습니다.';return}
   if(KIND==='design'){
     const mode=$('#k-dmode').value;
     el.textContent=({
@@ -5206,7 +5176,13 @@ async function kindInfo(){
   try{const d=await (await fetch('/api/kinds?kind='+KIND+'&depth='+KDEPTH)).json();
     if(KIND!==requested)return;
     const x=(d.kinds||[]).find(v=>v.kind===KIND)||{};
-    el.textContent=(x.desc||'')+' · '+(d.estimate||'');
+    el.textContent=({
+      research:'좌석마다 출처를 달아 찾고, 막힌 것은 다른 좌석이 다른 길로 찾습니다. 못 찾은 것은 따로 적습니다.',
+      decision:'선택지의 장단과 되돌리는 비용을 견주고 서로 반박한 뒤 결정문을 씁니다. 다수결로 정하지 않습니다.',
+      engineers:'좌석마다 사본에서 고치고 기계로 검증한 뒤 가장 나은 안을 패치로 냅니다. 원 저장소에는 쓰지 않습니다.',
+      legal:'양쪽 대리인과 재판부 3인을 좌석이 돌아가며 맡습니다. 결과의 분포는 실제 승소 가능성이 아닙니다.'
+    })[KIND]||x.desc||'';
+    el.title=x.desc||'';if(d.estimate&&KIND!=='legal')el.append(document.createElement('br'),d.estimate.replace(/^예상 — /,'예상: '));
     if(d.r5s&&d.r5s.pseudo_default===false&&!window._r5sPz){window._r5sPz=1;const s=$('#k-lpz');   // 회차 5S — 가명화 기본값을 규약 값(끔)에 맞춘다(한 번만 · 그 뒤 고른 값 유지)
       if(s){s.value='0';s.title='기본 끔 — 켜면 외부 좌석에는 가명본만 가고 복원표는 이 기기에 남는다';if(s.options[1])s.options[1].textContent='끔';}}
   }catch(e){if(KIND===requested)el.textContent='예상 — 읽기 실패';}
@@ -5236,7 +5212,7 @@ document.head.append(designScript);
 function legalEstN(){const rep=+$('#k-lrep').value,ap=$('#k-linst').value==='appeal';
   if($('#k-lmode').value==='review')return{calls:3,lo:5,hi:15};
   const calls=1+rep*(8+(ap?4:0))+1,st=1+(5+(ap?2:0))*Math.max(1,Math.floor((rep+1)/2))+1;return{calls,lo:Math.round(st*3*0.6),hi:Math.round(st*3*1.4)};}
-function legalEstLine(){const e=legalEstN();return '예상 — 좌석 호출 약 '+e.calls+' · 약 '+e.lo+'~'+e.hi+'분(첫 실행 — 계산값)';}
+function legalEstLine(){const e=legalEstN();return '예상: 좌석을 약 '+e.calls+'번 부르고 '+e.lo+'~'+e.hi+'분 걸립니다(계산값).';}
 function legalEst(){const el=$('#k-lest');if(el)el.textContent=legalEstLine();}
 ['#k-lrep','#k-linst','#k-lmode'].forEach(s=>{const x=$(s);if(x)x.onchange=legalEst;});
 function kindDepth(dv){KDEPTH=dv;document.querySelectorAll('#kdepth button').forEach(x=>x.classList.toggle('sel',x.dataset.d===dv));kindInfo();}
@@ -5244,7 +5220,7 @@ document.querySelectorAll('#kindbar .kb').forEach(b=>b.onclick=()=>{
   if(b.classList.contains('soon')){$('#kinfo').textContent='ⓘ '+b.textContent+' 준비 중 — '+b.title.replace(/^준비 중 — /,'');return;}
   kindSet(b.dataset.k);});
 document.querySelectorAll('#kdepth button').forEach(b=>b.onclick=()=>kindDepth(b.dataset.d));
-$('#kmore').onclick=()=>{const a=$('.ask');a.classList.toggle('kindadv');$('#kmore').textContent=a.classList.contains('kindadv')?'자세히 ▾':'자세히 ▸';};
+$('#kmore').onclick=()=>{const on=$('.ask').classList.toggle('kindadv');$('#kmore').classList.toggle('open',on);$('#kmore').setAttribute('aria-expanded',on);};
 $('#kd-go').onclick=async()=>{
   try{const r=await fetch('/api/decide',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({reversible:$('#kd-rev').value,scope:$('#kd-scope').value,stakes:$('#kd-stk').value,question:$('#q').value})});
@@ -5255,36 +5231,33 @@ $('#kd-go').onclick=async()=>{
 // 회차 5B-1(STEP 6) — 지난 기록 = 합의부 색인(최신순). 진행 중이면 누를 때 좌석 카드를 실시간으로(다른 세션이 부른 질의도).
 const SEAT_KO={claude:'Claude',codex:'ChatGPT',gemini:'Gemini',pplx:'Perplexity'};
 function hhmm(iso){if(!iso)return'';const t=new Date(iso);if(isNaN(t))return iso;
-  const p=n=>String(n).padStart(2,'0');return `${t.getMonth()+1}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;}
+  const p=n=>String(n).padStart(2,'0');return `${t.getMonth()+1}월 ${t.getDate()}일 ${p(t.getHours())}:${p(t.getMinutes())}`;}
 function fmtSec(x){x=+x||0;return x>=60?Math.round(x/60)+'분':Math.round(x)+'초';}
 async function loadHistory(){
   let d;try{d=await (await fetch('/api/runs?limit=100')).json();}catch(e){return loadFiles();}
-  const tb=$('#histbody');tb.innerHTML='';
-  $('#histhead').innerHTML='<tr><th>시각</th><th>부른 곳</th><th>모드</th><th>질문 첫 줄</th><th>좌석</th><th>상태</th><th>이견</th><th>소요</th></tr>';
-  if(!d.runs||!d.runs.length){tb.innerHTML='<tr><td colspan="8" style="color:var(--sub)">아직 색인된 기록이 없습니다.</td></tr>';return}
+  const tb=$('#histbody');tb.innerHTML='';const sw=$('#histsw');sw.textContent='저장된 파일로 보기';sw.onclick=loadFiles;
+  if(!d.runs||!d.runs.length){tb.innerHTML='<li><p>아직 기록이 없습니다.</p></li>';return}
   for(const r of d.runs){
     const e=r.end||{},c=r.caller||{};
     const who=[r.via||'모름',c.track,c.round,c.window].filter(Boolean).join(' · ');
     const seats=(r.seats||[]).map(k=>{const st=(r.live||{})[k]||(e.seats||{})[k]||'';
       const mm=(e.mismatch||[]).includes(k);
-      return esc(SEAT_KO[k]||k)+(st?'<small> '+esc(st)+'</small>':'')+(mm?'<span class="htag warn">지정≠실제</span>':'')
-        +(k==='pplx'&&r.pplx_auto?'<span class="htag auto">자동 추가</span>':'');}).join(', ')||'—';
-    const LVK={review:'검토',deep:'심화',intensive:'심층'};
-    const notes=(r.kind?'<span class="htag">'+esc({research:'Research',decision:'Decision'}[r.kind]||r.kind)+'</span>':'')+(r.level?'<span class="htag">'+esc(LVK[r.level]||r.level)+(r.level==='intensive'&&e.rounds!=null?' · 바퀴 '+e.rounds+' · '+(e.converged?'수렴':'남은 쟁점 '+(e.left||0)):'')+'</span>':'')
+      return (SEAT_KO[k]||k)+(st?' '+st:'')+(mm?' (지정≠실제)':'')+(k==='pplx'&&r.pplx_auto?' (자동 추가)':'');}).join(', ')||'—';
+    const LVK={review:'빠름',deep:'심화',intensive:'심층'},KDK={research:'Research',decision:'Decision',engineers:'Engineers',design:'Design',legal:'Legal'};
+    const notes=(r.level==='intensive'&&e.rounds!=null?'<span class="htag">토의 '+e.rounds+'바퀴, '+(e.converged?'수렴':'남은 쟁점 '+(e.left||0))+'</span>':'')
+      +((e.mismatch||[]).length?'<span class="htag warn">지정한 모델과 다른 좌석 있음</span>':'')
       +(e.attach_n?'<span class="htag warn">첨부와 어긋남 '+e.attach_n+'</span>':'')
       +(r.notes||[]).map(n=>'<span class="htag">'+esc(n)+'</span>').join('')
       +((e.switch||[]).length?'<span class="htag warn" title="'+esc((e.switch||[]).join(' / '))+'">좌석 전환</span>':'')
       +(e.pplx_partial?'<span class="htag warn" title="'+esc(e.pplx_partial)+'">Perplexity 부분 입력</span>':'')
       +(e.attach_partial?'<span class="htag warn" title="'+esc(e.attach_partial)+'">첨부 부분 전달</span>':'')   // 회차 5J
       +(e.quality_first?'<span class="htag" title="MCP·검토 호출 품질 우선 기본값(심화 이상·반박 뒤·종합 xhigh)">품질 우선</span>':'')
-      +(r.host?'<span class="htag" title="실행 기기">'+esc(r.host)+'</span>':'');   // 회차 5Q — 실행 기기(옛 기록은 칸 없음)
+      ;
     const st=r.live?'진행 중':(e.state||'끝 기록 없음');
-    const rs=r.res,iss=rs&&rs.n?`이견 ${rs.n}<small>(채택 ${rs['채택']} · 기각 ${rs['기각']}${rs['보류']?' · 보류 '+rs['보류']:''} · 미정 ${rs['미정']})</small>`:'—';
-    const tr=document.createElement('tr');
-    tr.innerHTML=`<td class="r">${hhmm(r.started_at||r.at)}</td><td>${esc(who)}</td><td>${esc(r.mode||'—')}</td>
-      <td class="q" title="${esc(r.q||'')}">${esc(r.q||'')}${notes}</td><td>${seats}</td><td>${esc(st)}</td>
-      <td>${iss}</td><td class="r">${r.live?'—':fmtSec(e.sec)}</td>`;
-    tr.onclick=()=>r.live?watchRun(r):openRun(r.run_id);tb.appendChild(tr);
+    const rs=r.res,iss=rs&&rs.n?`서로 검토 ${rs.n}건`+((rs['채택']||rs['기각']||rs['보류'])?` (채택 ${rs['채택']||0}, 기각 ${rs['기각']||0}, 보류 ${rs['보류']||0}, 미정 ${rs['미정']||0})`:''):'';
+    const li=document.createElement('li'),line=[[KDK[r.kind]||r.kind||r.mode,LVK[r.level]].filter(Boolean).join(' '),hhmm(r.started_at||r.at),r.live?'':fmtSec(e.sec),/^(끝|완료|done|PASS)$/.test(st)?'':st,iss].filter(Boolean).join(', ');
+    li.innerHTML=`<button type="button" title="부른 곳: ${attr(who)}&#10;좌석: ${attr(seats)}${r.host?'&#10;기기: '+attr(r.host):''}&#10;방식: ${attr(r.mode||'—')}"><b>${esc(r.q||'(질문 없음)')}</b><span class="s">${esc(line)}</span><span class="s">${esc(who)}${r.host?', '+esc(r.host):''}</span>${notes}</button>`;
+    li.firstChild.onclick=()=>r.live?watchRun(r):openRun(r.run_id);tb.appendChild(li);
   }
 }
 function watchRun(r){
@@ -5292,35 +5265,37 @@ function watchRun(r){
   startStage(r.run_id,r.seats||[],r.question_full||r.q||'',!!r.verify,{},'다른 곳('+(r.via||'모름')+')에서 부른 질의를 보고 있습니다 — 좌석 카드가 실시간으로 바뀝니다.');
   window.scrollTo(0,0);
 }
+let BACK=null;
+function openOv(){BACK=document.activeElement;$('#viewer').style.display='block';$('#vwbody').scrollTop=0;document.body.style.overflow='hidden';$('#vwclose').focus();}
+function plainView(){const vb=$('#vwbody');vb.classList.add('cr-md');vb.classList.remove('cr');return vb;}
 async function openRun(id){
-  $('#vwname').textContent=id;$('#vwmdl').textContent='';
+  $('#vwname').textContent='지난 기록';$('#vwmdl').textContent='';
   const vb=$('#vwbody');
   if(window.CR&&/^[0-9a-f]{6,16}$/.test(id)){              // 회차 5K — 지난 기록도 같은 읽기 화면(결과 머리 · 종합 본문 · 접는 구획)
     const rv=await fetch('/api/view/'+encodeURIComponent(id));
-    if(rv.ok){vb.classList.remove('md');CR.render(vb,await rv.json(),{});$('#viewer').style.display='block';return;}
+    if(rv.ok){vb.classList.remove('cr-md');CR.render(vb,await rv.json(),{onFollow:appFollow});openOv();return;}
   }
   const r=await fetch('/api/run/'+encodeURIComponent(id));const d=await r.json();
-  vb.classList.add('md');vb.classList.remove('cr');vb.removeAttribute('data-theme');
+  plainView();
   vb.innerHTML=d.md?md(d.md):esc(d.error||'읽지 못함');
-  $('#viewer').style.display='block';
+  openOv();
 }
 async function loadFiles(){
   const r=await fetch('/api/history');const d=await r.json();
-  $('#histhead').innerHTML='<tr><th colspan="3">answers 파일 목록 — <a href="#" onclick="loadHistory();return false">색인으로 돌아가기</a></th></tr>';
+  const sw=$('#histsw');sw.textContent='질문 기록으로 보기';sw.onclick=loadHistory;
   const tb=$('#histbody');tb.innerHTML='';
-  if(!d.files.length){tb.innerHTML='<tr><td style="color:var(--sub)">아직 저장된 기록이 없습니다.</td></tr>';return}
+  if(!d.files.length){tb.innerHTML='<li><p>아직 저장된 파일이 없습니다.</p></li>';return}
   for(const f of d.files){
-    const tr=document.createElement('tr');
-    tr.innerHTML=`<td class="n">${esc(f.name)}${f.note?'<span class="htag">'+esc(f.note)+'</span>':''}</td><td class="r">${f.mtime}</td>
-                  <td class="r">${(f.size/1024).toFixed(1)} KB</td>`;
-    tr.onclick=()=>openFile(f.name);tb.appendChild(tr);
+    const li=document.createElement('li');
+    li.innerHTML=`<button type="button"><b>${esc(f.name)}</b><span class="s">${f.mtime}, ${(f.size/1024).toFixed(1)}KB</span>${f.note?'<span class="htag">'+esc(f.note)+'</span>':''}</button>`;
+    li.firstChild.onclick=()=>openFile(f.name);tb.appendChild(li);
   }
 }
 async function openFile(name){
   const r=await fetch('/api/file?name='+encodeURIComponent(name));
   $('#vwname').textContent=name;$('#vwmdl').textContent='';
-  $('#vwbody').innerHTML=md(await r.text());
-  $('#viewer').style.display='block';
+  plainView().innerHTML=md(await r.text());
+  openOv();
 }
 
 $('#go').onclick=go;
@@ -5335,10 +5310,14 @@ $('#quit').onclick=async()=>{
   let msg='';
   try{const d=await (await fetch('/api/shutdown',{method:'POST'})).json();msg=d.message||'';}catch(e){}
   if(timer)clearInterval(timer);
-  document.body.innerHTML=`<div style="max-width:560px;margin:18vh auto;padding:0 20px;font:15px/1.7 Pretendard,'Malgun Gothic',sans-serif;color:#1d2433">
-    <h2 style="font-family:'Noto Serif KR',serif;color:#182c4e">AI 합의부를 종료했습니다</h2>
+  document.body.innerHTML=`<div style="max-width:560px;margin:18vh auto;padding:0 20px;font:16px/1.7 var(--ui);color:var(--ink)">
+    <h2>AI 합의부를 종료했습니다</h2>
     <p>${esc(msg)}</p><p>다시 쓰려면 <b>MultiAI.bat</b> 을 실행하십시오. 이 탭은 닫으셔도 됩니다.</p></div>`;
 };
+$('#viewmenu').replaceWith(CR.viewMenu());
+$('#newq').onclick=()=>{document.body.classList.remove('staged');window.scrollTo(0,0);$('#q').focus();};
+$('#backrun').onclick=()=>{document.body.classList.add('staged');window.scrollTo(0,0);};
+kindSet('');
 init();
 </script>
 </body>
@@ -5350,13 +5329,15 @@ VIEW_PAGE = r"""<!DOCTYPE html>
 <title>합의부 결과 __RID__</title>
 <link rel="stylesheet" href="/static/vendor/hljs-github.min.css">
 <link rel="stylesheet" href="/static/council_render.css">
+<link rel="stylesheet" href="/static/council_graph.css">
 <script src="/static/vendor/marked.min.js"></script>
 <script src="/static/vendor/purify.min.js"></script>
 <script src="/static/vendor/highlight.min.js"></script>
+<script src="/static/council_graph.js"></script>
 <script src="/static/council_render.js"></script>
-<style>html,body{margin:0}body{padding:12px 16px}#v{min-height:60vh}</style>
-</head><body><div id="v" class="cr">불러오는 중…</div>
-<script>CR.load(document.getElementById('v'),'__RID__');document.body.style.background=getComputedStyle(document.getElementById('v')).backgroundColor;</script>
+<style>html,body{margin:0;background:var(--bg)}#v{min-height:100vh}</style>
+</head><body><main id="v" class="cr"><p class="cr-msg">불러오는 중입니다.</p></main>
+<script>CR.load(document.getElementById('v'),'__RID__').then(function(d){if(d&&d.ui&&d.ui.title)document.title=d.ui.title+' - 합의부';});</script>
 </body></html>"""
 
 
