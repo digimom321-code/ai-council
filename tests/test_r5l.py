@@ -524,7 +524,7 @@ if shutil.which("node"):
 else:
     skip("node --check", "node 없음(이 기기)")
 pjs = "\n".join(re.findall(r"<script>(.*?)</script>", html, re.S))
-fn_names = re.findall(r"^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", pjs, re.M)
+fn_names = re.findall(r"^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", m.PAGE, re.M)   # 화면 제 함수만(안에 넣은 부품의 이름은 부품 안에 갇혀 있다)
 check("⑮ 화면 함수 이름 중복 0(kindSet·kindInfo·kindDepth 포함)", not sorted({n for n in fn_names if fn_names.count(n) > 1})
       and {"kindSet", "kindInfo", "kindDepth"} <= set(fn_names))
 py_dup = {}

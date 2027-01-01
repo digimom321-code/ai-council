@@ -4711,7 +4711,7 @@ async function poll(){
   if(j.legal_stage){let ls=$('#lstage');if(!ls){const cp=$('#crprog');if(cp){cp.insertAdjacentHTML('afterend','<div id="lstage"></div>');ls=$('#lstage');}}
     if(ls)ls.textContent='모의재판 — '+j.legal_stage;}                                                  // 회차 5N — 진행 띠(단계 · 반복)
   if(j.kind_used==='legal'&&j.done&&!$('#lrestore')){const cp=$('#crprog');if(cp)cp.insertAdjacentHTML('afterend',
-    '<div id="lrestore" style="font-size:12px;margin:4px 0"><a class="gear" href="/legal/restored/'+jobId+'" target="_blank" rel="noopener" title="이 서버 기기에서만 열림 — 원 이름은 로컬 복원표로 화면에서만 · 외부로 보내지 마십시오">복원본(로컬)</a></div>');}
+    '<div id="lrestore" style="font-size:12px;margin:4px 0"><a class="gear" href="'+CR.base+'/legal/restored/'+jobId+'" target="_blank" rel="noopener" title="이 서버 기기에서만 열림 — 원 이름은 로컬 복원표로 화면에서만 · 외부로 보내지 마십시오">복원본(로컬)</a></div>');}
   for(const[k,v]of Object.entries(j.results)){
     const st=$('#st-'+k),bd=$('#bd-'+k),td=$('#td-'+k),qa=$('#qa-'+k);if(!st)continue;
     if(v.status==='running'&&st.dataset.f){        // 되물음 재질의 — 같은 카드를 다시 진행 중으로
@@ -5205,10 +5205,10 @@ function syncDesignMode(){
 $('#k-dmode').addEventListener('change',syncDesignMode);
 $('#k-planphase').addEventListener('change',syncDesignMode);
 syncDesignMode();
-const designScript=document.createElement('script');
-designScript.src='/static/design_tools.js';
-designScript.onload=()=>window.designTools.select(KIND==='design');
-document.head.append(designScript);
+</script>
+<script src="/static/design_tools.js"></script>
+<script>
+window.designTools.select(KIND==='design');
 function legalEstN(){const rep=+$('#k-lrep').value,ap=$('#k-linst').value==='appeal';
   if($('#k-lmode').value==='review')return{calls:3,lo:5,hi:15};
   const calls=1+rep*(8+(ap?4:0))+1,st=1+(5+(ap?2:0))*Math.max(1,Math.floor((rep+1)/2))+1;return{calls,lo:Math.round(st*3*0.6),hi:Math.round(st*3*1.4)};}
@@ -5341,9 +5341,27 @@ VIEW_PAGE = r"""<!DOCTYPE html>
 </body></html>"""
 
 
+def inline_page(page, up=""):
+    """화면 파일(/static 의 꾸밈·스크립트)을 글 안에 넣어 한 장으로 보낸다. 대시보드가 이 앱을 /council/ 아래로 중계할 때
+       /static 주소는 닿지 않고, 바깥 기기 화면의 보안 규칙은 안에 적힌 스크립트만 허용한다. 글꼴은 상대 주소(up = 위로 가는 경로)로 부르고
+       못 받으면 기기 글꼴로 보인다."""
+    def rd(u):
+        with open(os.path.join(app.static_folder, *u.split("/")), encoding="utf-8") as fh:
+            return fh.read()
+
+    def css(m):
+        return "<style>\n" + rd(m.group(1)).replace("url(/static/", f"url({up}static/") + "\n</style>"
+
+    def js(m):                                          # 글 안에서는 </script 와 <!-- 가 스크립트를 끊는다
+        t = re.sub(r"</(script)", r"<\\/\1", rd(m.group(1)), flags=re.I).replace("<!--", "<\\x21--")
+        return "<script>\n" + t + "\n</script>"
+    page = re.sub(r'<link rel="stylesheet" href="/static/([\w./-]+)">', css, page)
+    return re.sub(r'<script src="/static/([\w./-]+)"></script>', js, page)
+
+
 @app.get("/")
 def index():
-    return Response(PAGE, mimetype="text/html")
+    return Response(inline_page(PAGE), mimetype="text/html")
 
 
 LAUNCH_CHECK = os.path.join(base_dir(), "_state", "launch_check.txt")   # MultiAI.bat 이 쓰는 4엔진 점검 결과
@@ -6398,7 +6416,7 @@ def view_page(run_id):
     """독립 읽기 화면 — 실록 대시보드가 iframe·새 탭으로 연다(그리기 부품 /static/council_render.js·css)."""
     if not re.fullmatch(r"[0-9a-f]{6,16}", run_id or ""):
         return "잘못된 run_id", 400
-    return Response(VIEW_PAGE.replace("__RID__", run_id), mimetype="text/html; charset=utf-8")
+    return Response(inline_page(VIEW_PAGE, "../").replace("__RID__", run_id), mimetype="text/html; charset=utf-8")
 
 
 def start_resynth(run_id, by=None):

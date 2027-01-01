@@ -520,7 +520,7 @@ if nd:
     check("⑧ 화면 스크립트 node --check", pr.returncode == 0, pr.stderr[-400:])
 else:
     skip("⑧ node --check", "node 없음")
-fn_names = re.findall(r"^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", pjs, re.M)
+fn_names = re.findall(r"^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", m.PAGE, re.M)   # 화면 제 함수만(안에 넣은 부품의 이름은 부품 안에 갇혀 있다)
 check("⑧ 화면 함수 이름 중복 0", not sorted({n for n in fn_names if fn_names.count(n) > 1}), sorted({n for n in fn_names if fn_names.count(n) > 1}))
 py_dup = {}
 for f in ("council_modes.py", "multi_ai_app.py", os.path.join("mcp", "council_mcp.py"), "council_kinds.py", "council.py", "council_eng.py", "council_legal.py"):

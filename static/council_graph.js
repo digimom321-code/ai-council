@@ -38,7 +38,7 @@
         var at = function (u) { var v = 1 - u; return { x: v * v * f.x + 2 * v * u * c.x + u * u * t.x, y: 4 * u * v * up, z: v * v * f.z + 2 * v * u * c.z + u * u * t.z }; };
         var arc = { id: k + '>' + kd, dir: D, from: D.from, to: D.to, kind: kd, at: at, ph: (arcs.length * .618) % 1, hi: L.some(function (p) { return p.hi; }) }; arcs.push(arc);
         var st = Math.min(.17, .5 / Math.max(1, L.length - 1));
-        L.forEach(function (p, j) { var q = at(.5 + m * .09 + (j - (L.length - 1) / 2) * st); nodes.push({ id: 'p' + p.n, k: 'point', f: 0, x: q.x, y: q.y, z: q.z, d: p, arc: arc, r: p.hi ? .1 : .078 }); });
+        L.forEach(function (p, j) { var u = .5 + m * .09 + (j - (L.length - 1) / 2) * st, q = at(u); nodes.push({ id: 'p' + p.n, k: 'point', f: 0, x: q.x, y: q.y, z: q.z, u: u, d: p, arc: arc, r: p.hi ? .1 : .078 }); });
       });
     });
     // 종합: 함께 말한 좌석들의 가운데에 놓고, 겹치면 서로 밀어낸다
@@ -211,6 +211,20 @@
       } });
       yaw = y0; pit = p0; return [b[1], b[2]];
     }
+    function settle() {                                      // 처음 각도에서 아직 겹친 표시는 제 선을 따라 비켜 놓는다
+      var y0 = yaw, p0 = pit; yaw = HOME[0]; pit = HOME[1];
+      var B = G.nodes.filter(function (n) { return n.k === 'point'; }), big = function (n) { return rad(n) * (n.d.hi ? 1.7 : 1); }, m = proj({ x: 0, y: 0, z: 0 });
+      var X = G.nodes.filter(function (n) { return n.k !== 'point'; }).map(function (n) { var o = P[n.id] = proj(n); return n.k === 'seat' ? { x: o.x + (o.x - m.x) * (w < 500 ? .1 : .17), y: o.y + (o.y > m.y ? 32 : -32), a: 40, b: 16, sx: o.x, sy: o.y } : { x: o.x, y: o.y, r: rad(n) }; });
+      B.forEach(function (n) { n.u0 = n.u; P[n.id] = proj(n); });
+      var cost = function (n, u) {
+        var o = P[n.id] = proj(n.arc.at(u)), r = big(n), c = Math.abs(u - n.u0) * 12, q;
+        B.forEach(function (k) { if (k === n) return; var e = P[k.id]; q = r + big(k) + 3 - Math.hypot(e.x - o.x, e.y - o.y); if (q > 0) c += q * q; });
+        X.forEach(function (k) { if (k.r) { q = r + k.r + 2 - Math.hypot(k.x - o.x, k.y - o.y); if (q > 0) c += q * q; return; } var ex = k.a + r - Math.abs(k.x - o.x), ey = k.b + r - Math.abs(k.y - o.y); if (ex > 0 && ey > 0) c += Math.min(ex, ey) * 14; q = r + 12 - Math.hypot(k.sx - o.x, k.sy - o.y); if (q > 0) c += q * q; });
+        return c;
+      };
+      for (var t = 0; t < 12; t++) B.forEach(function (n) { var bu = n.u, bc = cost(n, bu); for (var u = .16; u < .85; u += .02) { var c = cost(n, u); if (c < bc - .01) { bc = c; bu = u; } } n.u = bu; P[n.id] = proj(n.arc.at(bu)); });
+      B.forEach(function (n) { var q = n.arc.at(n.u); n.x = q.x; n.y = q.y; n.z = q.z; }); yaw = y0; pit = p0;
+    }
     function go(to) {
       var a = [yaw, pit, vis[0], vis[1], cen, zoom], g = [focus !== '1' ? 1 : 0, focus !== '0' ? 1 : 0, focus === 'all' ? GAP / 2 : +focus * GAP, focus === 'all' ? 0 : 1], t0 = performance.now(), D = calm ? 0 : 460; cancelAnimationFrame(an);
       var dy = ((to[0] - a[0] + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
@@ -268,7 +282,7 @@
     function up() { if (dn) { dn = null; stage.classList.remove('drag'); setTimeout(function () { moved = false; }, 0); } } W.addEventListener('pointerup', up); W.addEventListener('pointercancel', up);
     stage.addEventListener('click', function () { if (!moved && sel) pick(null); });
     stage.addEventListener('keydown', function (e) { var k = { ArrowLeft: [.16, 0], ArrowRight: [-.16, 0], ArrowUp: [0, .12], ArrowDown: [0, -.12] }[e.key]; if (k) { e.preventDefault(); yaw += k[0]; pit = clamp(pit + k[1], .14, H - .02); draw(); } else if (e.key === 'Escape' && sel) { e.stopPropagation(); pick(null); } });
-    function fit() { var r = stage.getBoundingClientRect(); if (!r.width) return; w = r.width; h = r.height; var d = Math.min(2, W.devicePixelRatio || 1); cv.width = Math.round(w * d); cv.height = Math.round(h * d); font = getComputedStyle(root).fontFamily; if (!home) { home = true; HOME = best(); yaw = HOME[0]; pit = HOME[1]; } draw(); wake(); }
+    function fit() { var r = stage.getBoundingClientRect(); if (!r.width) return; w = r.width; h = r.height; var d = Math.min(2, W.devicePixelRatio || 1); cv.width = Math.round(w * d); cv.height = Math.round(h * d); font = getComputedStyle(root).fontFamily; if (!home) { home = true; HOME = best(); settle(); yaw = HOME[0]; pit = HOME[1]; } draw(); wake(); }
     new ResizeObserver(fit).observe(stage); if (W.IntersectionObserver) new IntersectionObserver(function (e) { seen = e[e.length - 1].isIntersecting; wake(); }).observe(stage);
     document.addEventListener('visibilitychange', wake);
     ui(); fit(); return { pick: pick, go: go, focus: function (f) { fb.forEach(function (b) { if (b.dataset.f === f) b.click(); }); } };

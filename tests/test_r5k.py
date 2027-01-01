@@ -359,7 +359,7 @@ rcss = rd(os.path.join(ROOT, "static", "council_render.css"))
 CDN = re.compile(r"cdn\.jsdelivr|cdnjs\.|unpkg\.com|fonts\.googleapis|fonts\.gstatic|googletagmanager", re.I)
 check("외부 CDN 0 — 화면 PAGE · 독립 VIEW_PAGE · council_render.js·css(글꼴·marked·highlight·DOMPurify = /static/vendor)",
       not CDN.search(html) and not CDN.search(vhtml) and not CDN.search(rjs) and not CDN.search(rcss)
-      and all(f"/static/vendor/{v}" in html for v in ("marked.min.js", "purify.min.js", "highlight.min.js")),
+      and all(f"/static/vendor/{v}" in m.PAGE for v in ("marked.min.js", "purify.min.js", "highlight.min.js")),
       [mm.group(0) for mm in CDN.finditer(html + vhtml)][:5])
 vend = os.path.join(ROOT, "static", "vendor")
 check("내장 라이브러리 파일 실재(marked · DOMPurify · highlight.js · 밝은/어두운 코드 색)",
@@ -382,7 +382,7 @@ if shutil.which("node"):
 else:
     skip("node --check 3건", "node 없음(이 기기)")
 pjs = "\n".join(re.findall(r"<script>(.*?)</script>", html, re.S))
-fn_names = re.findall(r"^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", pjs, re.M)
+fn_names = re.findall(r"^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", m.PAGE, re.M)   # 화면 제 함수만(안에 넣은 부품의 이름은 부품 안에 갇혀 있다)
 dups = sorted({n for n in fn_names if fn_names.count(n) > 1})
 glob_r = set(re.findall(r"window\.([A-Za-z_$][\w$]*)\s*=", rjs))
 clash = sorted(glob_r & set(fn_names))

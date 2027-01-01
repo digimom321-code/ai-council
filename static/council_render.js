@@ -6,6 +6,7 @@
 (function () {
   'use strict';
   if (window.CR) return;
+  var BASE = /^\/council(\/|$)/.test(location.pathname) ? '/council' : '';      // 대시보드가 /council/ 아래로 중계할 때의 앞 경로
   var H = function (s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -176,7 +177,7 @@
   function apiResynth(rid, btn) {
     fetch('/api/resynth/' + encodeURIComponent(rid), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       .then(function (r) { return r.json(); }).then(function (d) {
-        if (d.job) { var a = el('a', '', '다시 종합한 결과 보기'); a.href = '/view/' + encodeURIComponent(d.job); btn.replaceWith(a); }
+        if (d.job) { var a = el('a', '', '다시 종합한 결과 보기'); a.href = BASE + '/view/' + encodeURIComponent(d.job); btn.replaceWith(a); }
         else { btn.disabled = false; btn.textContent = '다시 종합하지 못했습니다: ' + (d.error || '알 수 없음'); }
       }, function () { btn.disabled = false; btn.textContent = '서버에 닿지 않습니다. 다시 누르기'; });
   }
@@ -253,7 +254,7 @@
       b.disabled = true; st.hidden = false; st.textContent = '보내는 중입니다.';
       (opts.onFollow || apiFollow)(v.run_id, q, function (res) {
         b.disabled = false;
-        if (res && res.job) { ta.value = ''; fit(); st.innerHTML = '새 질문을 시작했습니다. <a href="/view/' + encodeURIComponent(res.job) + '">진행 보기</a>'; }
+        if (res && res.job) { ta.value = ''; fit(); st.innerHTML = '새 질문을 시작했습니다. <a href="' + BASE + '/view/' + encodeURIComponent(res.job) + '">진행 보기</a>'; }
         else st.textContent = '보내지 못했습니다: ' + ((res && res.error) || '알 수 없음');
       });
     };
@@ -311,7 +312,7 @@
     row.appendChild(el('h1', '', u.title || '합의부 결과')); if (opts.menu !== false) act.appendChild(viewMenu()); if (opts.extraButtons) opts.extraButtons(act);
     if (act.children.length) row.appendChild(act); head.appendChild(row);
     var meta = el('p', 'cr-meta'); meta.innerHTML = badge(verdictWord(hs.verdict)) + ' ' + H(metaLine(v)); meta.title = hs.verdict_line || ''; head.appendChild(meta);
-    if (v.follow_of) { var fo = el('p', 'cr-meta', '앞 결과에 이어 물은 질문입니다. '), fa = el('a', '', '앞 결과 보기'); fa.href = '/view/' + encodeURIComponent(v.follow_of); fo.appendChild(fa); head.appendChild(fo); }
+    if (v.follow_of) { var fo = el('p', 'cr-meta', '앞 결과에 이어 물은 질문입니다. '), fa = el('a', '', '앞 결과 보기'); fa.href = BASE + '/view/' + encodeURIComponent(v.follow_of); fo.appendChild(fa); head.appendChild(fo); }
     if (v.question) { var qd = el('details'); qd.appendChild(el('summary', '', '질문 전체 보기')); var qf = el('div', 'cr-qf', v.question.split('\n## 호출자')[0].trim()); qf.tabIndex = 0; qd.appendChild(qf); head.appendChild(qd); }
     root.appendChild(head);
 
@@ -490,5 +491,5 @@
     box.querySelectorAll('[data-t]').forEach(function (s) { var x = T[s.dataset.t] || ''; if (s.textContent !== x) s.textContent = x; });
   }
 
-  window.CR = { md: md, render: render, load: load, enhance: enhance, progress: progress, viewMenu: viewMenu, prefs: prefs, esc: H, copy: copyText, version: '6A-1' };
+  window.CR = { base: BASE, md: md, render: render, load: load, enhance: enhance, progress: progress, viewMenu: viewMenu, prefs: prefs, esc: H, copy: copyText, version: '6A-1' };
 })();
